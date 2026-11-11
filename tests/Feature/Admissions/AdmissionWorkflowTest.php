@@ -18,6 +18,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -76,6 +77,27 @@ class AdmissionWorkflowTest extends TestCase
             ->assertSee('Form 1 East')
             ->assertSee('0 / 30 places')
             ->assertSee($application->application_number);
+    }
+
+    public function test_admissions_migration_preserves_classes_when_capacity_column_already_exists(): void
+    {
+        [$school] = $this->schoolAdmin();
+        $class = SchoolClass::create([
+            'school_id' => $school->id, 'name' => 'Existing Form 1 East', 'grade' => '1',
+            'academic_year' => '2027', 'capacity' => 28,
+        ]);
+        Schema::dropIfExists('admission_application_events');
+        Schema::dropIfExists('admission_application_documents');
+        Schema::dropIfExists('admission_applications');
+
+        $migration = require base_path('database/migrations/2026_11_11_000001_create_admissions_workflow_tables.php');
+        $migration->up();
+
+        $this->assertTrue(Schema::hasColumn('classes', 'capacity'));
+        $this->assertDatabaseHas('classes', ['id' => $class->id, 'school_id' => $school->id, 'capacity' => 28]);
+        $this->assertTrue(Schema::hasTable('admission_applications'));
+        $this->assertTrue(Schema::hasTable('admission_application_documents'));
+        $this->assertTrue(Schema::hasTable('admission_application_events'));
     }
 
     public function test_website_intake_uses_server_document_requirements_and_is_idempotent(): void

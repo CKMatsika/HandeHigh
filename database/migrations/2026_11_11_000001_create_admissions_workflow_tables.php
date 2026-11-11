@@ -8,9 +8,11 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('classes', function (Blueprint $table) {
-            $table->unsignedInteger('capacity')->nullable()->after('term');
-        });
+        if (! Schema::hasColumn('classes', 'capacity')) {
+            Schema::table('classes', function (Blueprint $table) {
+                $table->unsignedInteger('capacity')->nullable()->after('term');
+            });
+        }
 
         Schema::create('admission_applications', function (Blueprint $table) {
             $table->id();
