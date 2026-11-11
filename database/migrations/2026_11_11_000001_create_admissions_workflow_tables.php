@@ -14,7 +14,8 @@ return new class extends Migration
             });
         }
 
-        Schema::create('admission_applications', function (Blueprint $table) {
+        if (! Schema::hasTable('admission_applications')) {
+            Schema::create('admission_applications', function (Blueprint $table) {
             $table->id();
             $table->foreignId('school_id')->constrained()->cascadeOnDelete();
             $table->string('application_number', 50);
@@ -57,9 +58,11 @@ return new class extends Migration
             $table->unique(['school_id', 'idempotency_key']);
             $table->index(['school_id', 'academic_year', 'entry_form', 'status'], 'admission_queue_idx');
             $table->index(['school_id', 'requested_class_id', 'status'], 'admission_capacity_idx');
-        });
+            });
+        }
 
-        Schema::create('admission_application_documents', function (Blueprint $table) {
+        if (! Schema::hasTable('admission_application_documents')) {
+            Schema::create('admission_application_documents', function (Blueprint $table) {
             $table->id();
             $table->foreignId('school_id')->constrained()->cascadeOnDelete();
             $table->foreignId('admission_application_id')->constrained()->cascadeOnDelete();
@@ -74,9 +77,11 @@ return new class extends Migration
             $table->foreignId('uploaded_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
             $table->index(['school_id', 'admission_application_id']);
-        });
+            });
+        }
 
-        Schema::create('admission_application_events', function (Blueprint $table) {
+        if (! Schema::hasTable('admission_application_events')) {
+            Schema::create('admission_application_events', function (Blueprint $table) {
             $table->id();
             $table->foreignId('school_id')->constrained()->cascadeOnDelete();
             $table->foreignId('admission_application_id')->constrained()->cascadeOnDelete();
@@ -88,7 +93,8 @@ return new class extends Migration
             $table->json('metadata')->nullable();
             $table->timestamp('created_at')->useCurrent();
             $table->index(['school_id', 'admission_application_id', 'created_at'], 'admission_events_history_idx');
-        });
+            });
+        }
     }
 
     public function down(): void
@@ -96,8 +102,10 @@ return new class extends Migration
         Schema::dropIfExists('admission_application_events');
         Schema::dropIfExists('admission_application_documents');
         Schema::dropIfExists('admission_applications');
-        Schema::table('classes', function (Blueprint $table) {
-            $table->dropColumn('capacity');
-        });
+        if (Schema::hasColumn('classes', 'capacity')) {
+            Schema::table('classes', function (Blueprint $table) {
+                $table->dropColumn('capacity');
+            });
+        }
     }
 };

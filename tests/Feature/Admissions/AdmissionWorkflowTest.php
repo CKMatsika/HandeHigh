@@ -93,8 +93,14 @@ class AdmissionWorkflowTest extends TestCase
         $migration = require base_path('database/migrations/2026_11_11_000001_create_admissions_workflow_tables.php');
         $migration->up();
 
+        $application = AdmissionApplication::create($this->applicationAttributes($school));
+        Schema::dropIfExists('admission_application_events');
+        Schema::dropIfExists('admission_application_documents');
+        $migration->up();
+
         $this->assertTrue(Schema::hasColumn('classes', 'capacity'));
         $this->assertDatabaseHas('classes', ['id' => $class->id, 'school_id' => $school->id, 'capacity' => 28]);
+        $this->assertDatabaseHas('admission_applications', ['id' => $application->id, 'school_id' => $school->id]);
         $this->assertTrue(Schema::hasTable('admission_applications'));
         $this->assertTrue(Schema::hasTable('admission_application_documents'));
         $this->assertTrue(Schema::hasTable('admission_application_events'));
