@@ -20,6 +20,11 @@
             <div><span class="text-slate-400">Term:</span> {{ $class->term ?? '-' }}</div>
             <div><span class="text-slate-400">Teacher:</span> {{ $class->teacher?->name ?? '-' }}</div>
             <div><span class="text-slate-400">Students enrolled:</span> {{ $class->enrollments->count() }}</div>
+            <div><span class="text-slate-400">Capacity:</span> {{ $class->capacity ?? 'Unlimited' }}</div>
+            @if($class->capacity !== null)
+                <div><span class="text-slate-400">Allocated (active students + accepted offers):</span> {{ $class->capacity_snapshot['allocated'] }} / {{ $class->capacity }}</div>
+                <div><span class="text-slate-400">Places remaining:</span> {{ $class->capacity_snapshot['available'] }}</div>
+            @endif
         </div>
     </div>
 

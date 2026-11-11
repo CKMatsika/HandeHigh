@@ -5,12 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\SchoolClass;
 use App\Rules\TenantExists;
+use App\Services\Admissions\ClassCapacityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class SchoolClassController extends Controller
 {
-    public function index()
+    public function index(ClassCapacityService $capacity)
     {
         $user = Auth::user();
         $school = $user?->school;
@@ -25,6 +26,7 @@ class SchoolClassController extends Controller
             ->orderBy('grade')
             ->orderBy('name')
             ->paginate(20);
+        $classes->getCollection()->each(fn (SchoolClass $class) => $class->setAttribute('capacity_snapshot', $capacity->snapshot($class)));
 
         return view('admin.classes.index', [
             'school' => $school,
@@ -65,8 +67,13 @@ class SchoolClassController extends Controller
             'grade' => ['required', 'string', 'max:50'],
             'academic_year' => ['required', 'string', 'max:20'],
             'term' => ['nullable', 'string', 'max:50'],
+            'capacity' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'teacher_id' => ['nullable', TenantExists::make('users')],
         ]);
+
+        if (filled($validated['capacity'] ?? null) && ! Auth::user()->can('admissions.capacity.manage')) {
+            abort(403, 'You are not authorized to set class capacity.');
+        }
 
         $school->classes()->create($validated);
 
@@ -74,7 +81,7 @@ class SchoolClassController extends Controller
             ->with('success', 'Class created successfully.');
     }
 
-    public function show(SchoolClass $class)
+    public function show(SchoolClass $class, ClassCapacityService $capacity)
     {
         $user = Auth::user();
         $school = $user?->school;
@@ -84,6 +91,7 @@ class SchoolClassController extends Controller
         }
 
         $class->load(['teacher', 'curricula.subject', 'enrollments.student']);
+        $class->setAttribute('capacity_snapshot', $capacity->snapshot($class));
 
         return view('admin.classes.show', [
             'school' => $school,
@@ -125,8 +133,14 @@ class SchoolClassController extends Controller
             'grade' => ['required', 'string', 'max:50'],
             'academic_year' => ['required', 'string', 'max:20'],
             'term' => ['nullable', 'string', 'max:50'],
+            'capacity' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'teacher_id' => ['nullable', TenantExists::make('users')],
         ]);
+
+        if ((string) ($validated['capacity'] ?? '') !== (string) ($class->capacity ?? '')
+            && ! Auth::user()->can('admissions.capacity.manage')) {
+            abort(403, 'You are not authorized to change class capacity.');
+        }
 
         $class->update($validated);
 

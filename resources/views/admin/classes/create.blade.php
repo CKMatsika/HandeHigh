@@ -48,6 +48,13 @@
                     @enderror
                 </div>
 
+                <div>
+                    <label class="block text-[11px] font-medium mb-1 text-slate-300" for="capacity">Student capacity (optional)</label>
+                    <input id="capacity" name="capacity" type="number" min="1" max="10000" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs" value="{{ old('capacity') }}">
+                    <p class="mt-1 text-[10px] text-slate-500">Leave blank for no enforced capacity. Used to manage admissions places.</p>
+                    @error('capacity')<p class="mt-1 text-[11px] text-red-400">{{ $message }}</p>@enderror
+                </div>
+
                 <div class="md:col-span-2">
                     <label class="block text-[11px] font-medium mb-1 text-slate-300" for="teacher_id">Teacher (optional)</label>
                     <select id="teacher_id" name="teacher_id" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs">

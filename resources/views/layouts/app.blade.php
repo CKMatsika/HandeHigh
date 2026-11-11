@@ -210,6 +210,11 @@
                                 </svg>
                             </button>
                             <div id="academic-menu" class="hidden space-y-1 pl-6">
+                                @can('admissions.view')
+                                    <a href="{{ route('admin.admissions.index') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.admissions.*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
+                                        <x-nav-icon name="user-plus" class="text-amber-400" /><span>Admissions 2027</span>
+                                    </a>
+                                @endcan
                                 @can('student-reconciliation.view')
                                     <a href="{{ route('admin.student-reconciliation.index') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.student-reconciliation.*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
                                         <x-nav-icon name="clipboard-check" class="text-amber-400" /><span>Student Reconciliation</span>

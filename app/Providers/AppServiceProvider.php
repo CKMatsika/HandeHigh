@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Models\Account;
+use App\Models\AdmissionApplication;
 use App\Models\Attendance;
 use App\Models\BankReconciliation;
 use App\Models\Budget;
@@ -61,6 +62,7 @@ class AppServiceProvider extends ServiceProvider
             'student' => Student::class,
             'scholarship' => \App\Models\StudentScholarship::class,
             'application' => \App\Models\ScholarshipApplication::class,
+            'admissionApplication' => AdmissionApplication::class,
             'scholarshipReceipt' => \App\Models\ScholarshipSponsorReceipt::class,
             'fundingSponsor'=>\App\Models\FundingSponsor::class,
             'claimBatch'=>\App\Models\SponsorClaimBatch::class,

@@ -5,6 +5,10 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\API\AIController;
 
 Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
+    Route::post('/v1/admissions/applications', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'submit'])
+        ->middleware(['abilities:admissions:submit', 'permission:admissions.submit', 'throttle:10,1'])
+        ->name('api.v1.admissions.applications.submit');
+
     // Timetable Experience & Synchronization APIs
     Route::prefix('timetable')->group(function () {
         Route::get('/today', [\App\Http\Controllers\API\TimetableAPIController::class, 'today']);

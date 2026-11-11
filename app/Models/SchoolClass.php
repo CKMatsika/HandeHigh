@@ -14,12 +14,14 @@ class SchoolClass extends Model
         'grade',
         'academic_year',
         'term',
+        'capacity',
         'teacher_id',
     ];
 
     protected $casts = [
         'academic_year' => 'string',
         'term' => 'string',
+        'capacity' => 'integer',
     ];
 
     public function school()

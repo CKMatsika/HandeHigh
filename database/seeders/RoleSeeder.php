@@ -26,6 +26,7 @@ class RoleSeeder extends Seeder
             'student',
             'parent',
             'librarian',
+            'admissions-integration',
         ];
     }
 

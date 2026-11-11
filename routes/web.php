@@ -194,6 +194,17 @@ Route::middleware(['auth'])->group(function () {
                 ->middlewareFor('show', 'can:view,enrollment')
                 ->middlewareFor(['edit', 'update'], 'can:update,enrollment');
 
+            Route::prefix('admissions')->name('admissions.')->group(function () {
+                Route::get('/', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'index'])->name('index')->middleware('permission:admissions.view');
+                Route::get('/create', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'create'])->name('create')->middleware('permission:admissions.create');
+                Route::post('/', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'store'])->name('store')->middleware('permission:admissions.create');
+                Route::get('/{admissionApplication}', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'show'])->name('show')->middleware('permission:admissions.view');
+                Route::post('/{admissionApplication}/decision', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'decide'])->name('decision')->middleware('permission:admissions.review');
+                Route::post('/{admissionApplication}/enroll', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'enroll'])->name('enroll')->middleware('permission:admissions.enroll');
+                Route::post('/{admissionApplication}/documents', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'uploadDocument'])->name('documents.store')->middleware('permission:admissions.review');
+                Route::get('/{admissionApplication}/documents/{document}', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'downloadDocument'])->name('documents.download')->middleware('permission:admissions.view');
+            });
+
             Route::get('fees/print', [FeeStructureController::class, 'print'])->name('fees.print');
             Route::post('fees/sync-hande', [FeeStructureController::class, 'syncHandeSchedule'])->name('fees.sync-hande');
             Route::get('fees/{fee}', [FeeStructureController::class, 'show'])->name('fees.show')->middleware('can:view,fee');
