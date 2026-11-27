@@ -153,7 +153,7 @@ class BankStudentPaymentAllocationService
                         );
                         $deferredCount++;
                     }
-                }, 'bank_transactions.id');
+                }, 'bank_transactions.id', 'id');
         });
 
         return $deferredCount;
