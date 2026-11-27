@@ -56,7 +56,7 @@
                                     data-class="{{ $student->class_name }}"
                                     data-boarding="{{ $student->is_boarding ? '1' : '0' }}"
                                     data-transport="{{ $student->has_transport ? '1' : '0' }}"
-                                    {{ old('student_id') == $student->id ? 'selected' : '' }}>
+                                    {{ (string) old('student_id', $selectedStudentId ?? '') === (string) $student->id ? 'selected' : '' }}>
                                 {{ $student->last_name }}, {{ $student->first_name }} ({{ $student->admission_number ?? $student->registration_number ?? 'ID: ' . $student->id }}) • {{ $student->grade ?? 'Ungraded' }} {{ $student->class_name ?? '' }} • {{ $student->is_boarding ? 'Boarder' : 'Day' }}
                             </option>
                         @endforeach

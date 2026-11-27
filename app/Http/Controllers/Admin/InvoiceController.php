@@ -49,7 +49,7 @@ class InvoiceController extends Controller
         return null;
     }
 
-    public function create()
+    public function create(Request $request)
     {
         $user = Auth::user();
         $school = $this->resolveSchool($user);
@@ -63,6 +63,23 @@ class InvoiceController extends Controller
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->get();
+
+        $selectedStudentId = null;
+        $requestedStudentId = $request->integer('student_id');
+        if ($requestedStudentId > 0) {
+            $requestedStudent = $students->firstWhere('id', $requestedStudentId);
+            if (! $requestedStudent) {
+                $requestedStudent = Student::where('school_id', $school->id)
+                    ->where('status', '!=', 'archived')
+                    ->find($requestedStudentId);
+                if ($requestedStudent) {
+                    $students = $students->prepend($requestedStudent)->values();
+                }
+            }
+            if ($requestedStudent) {
+                $selectedStudentId = $requestedStudent->id;
+            }
+        }
 
         $feeStructures = FeeStructure::where('school_id', $school->id)
             ->orderBy('grade')
@@ -87,6 +104,7 @@ class InvoiceController extends Controller
         return view('admin.invoices.create', [
             'school' => $school,
             'students' => $students,
+            'selectedStudentId' => $selectedStudentId,
             'feeStructures' => $feeStructures,
             'standardVotes' => HandeFeeVotesService::getStandardVotes(),
             'academicYears' => $academicYears,
