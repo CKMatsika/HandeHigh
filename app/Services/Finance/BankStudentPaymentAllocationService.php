@@ -276,9 +276,6 @@ class BankStudentPaymentAllocationService
             if (in_array(strtolower((string) $invoice->status), ['cancelled', 'void', 'deleted'], true) || $this->cents($invoice->balance) <= 0) {
                 throw ValidationException::withMessages(['invoice' => 'The selected invoice is not open for payment.']);
             }
-            if ($this->cents($transaction->amount) > $this->cents($invoice->balance)) {
-                throw ValidationException::withMessages(['amount' => 'This payment exceeds the invoice balance. Select an appropriate invoice or leave the line on hold.']);
-            }
 
             $period = app(AccountingPeriodService::class)->getPeriodForDate($transaction->transaction_date, (int) $transaction->school_id);
             if (! $period || ! $period->isOpen()) {
@@ -303,9 +300,16 @@ class BankStudentPaymentAllocationService
                 throw ValidationException::withMessages(['reference' => 'Confirm that you reviewed the blank or repeated source reference before posting.']);
             }
 
-            $amount = round((float) $transaction->amount, 2);
-            $allocations = $this->fifoItemAllocations($invoice, $amount);
-            $allocations = app(ScholarshipService::class)->paymentAllocations($invoice, $allocations, $amount);
+            $amountCents = $this->cents($transaction->amount);
+            $invoiceBalanceCents = $this->cents($invoice->balance);
+            $appliedCents = min($amountCents, $invoiceBalanceCents);
+            $overpaymentCents = max(0, $amountCents - $appliedCents);
+            $amount = $amountCents / 100;
+            $appliedAmount = $appliedCents / 100;
+            $overpaymentAmount = $overpaymentCents / 100;
+
+            $allocations = $this->fifoItemAllocations($invoice, $appliedAmount);
+            $allocations = app(ScholarshipService::class)->paymentAllocations($invoice, $allocations, $appliedAmount);
 
             $payment = Payment::create([
                 'school_id' => $transaction->school_id,
@@ -319,8 +323,8 @@ class BankStudentPaymentAllocationService
                 'amount' => $amount,
                 'paid_at' => $transaction->transaction_date,
                 'status' => 'completed',
-                'is_advance' => false,
-                'advance_balance' => 0,
+                'is_advance' => $overpaymentCents > 0,
+                'advance_balance' => $overpaymentAmount,
             ]);
 
             if ($allocations) {
@@ -336,13 +340,13 @@ class BankStudentPaymentAllocationService
                     ]);
                 }
             } else {
-                PaymentAllocation::create(['payment_id' => $payment->id, 'invoice_id' => $invoice->id, 'amount' => $amount]);
+                PaymentAllocation::create(['payment_id' => $payment->id, 'invoice_id' => $invoice->id, 'amount' => $appliedAmount]);
             }
 
-            $balance = max(0, $this->cents($invoice->balance) - $this->cents($amount)) / 100;
+            $balance = max(0, $invoiceBalanceCents - $appliedCents) / 100;
             $invoice->update(['balance' => $balance, 'status' => $balance <= 0 ? 'paid' : 'partial']);
 
-            $journal = app(AccountingService::class)->postPayment($payment, $invoice, $account->id);
+            $journal = app(AccountingService::class)->postPayment($payment, $invoice, $account->id, $appliedAmount);
             $bankEntry = $journal->entries->firstWhere('account_id', $account->id);
             $cashbookTransaction = $bankEntry
                 ? CashbookTransaction::where('school_id', $transaction->school_id)
@@ -369,11 +373,15 @@ class BankStudentPaymentAllocationService
                     'student_id' => $student->id,
                     'invoice_id' => $invoice->id,
                     'amount' => $amount,
+                    'applied_amount' => $appliedAmount,
+                    'overpayment_advance_balance' => $overpaymentAmount,
                     'paid_at' => $transaction->transaction_date->toDateString(),
                     'reference' => $reference !== '' ? $reference : null,
                     'journal_batch_id' => $journal->id,
                 ],
-                'description' => 'Student bank payment accepted from imported bank transaction.',
+                'description' => $overpaymentCents > 0
+                    ? 'Student bank payment accepted from imported bank transaction (includes overpayment advance credit).'
+                    : 'Student bank payment accepted from imported bank transaction.',
                 'ip_address' => request()->ip(),
                 'user_agent' => request()->userAgent(),
             ]);

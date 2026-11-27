@@ -90,14 +90,18 @@ class BankStudentPaymentAllocationController extends Controller
 
                 if ($manualStudent && $manualInvoice) {
                     $review = $selectedLine->allocation_review;
+                    $paymentCents = (int) round((float) $selectedLine->amount * 100);
+                    $balanceCents = (int) round((float) $manualInvoice->balance * 100);
+                    $appliedCents = min($paymentCents, $balanceCents);
+                    $overpaymentCents = max(0, $paymentCents - $appliedCents);
                     $review['candidates'] = $review['candidates']->push($manualStudent)->unique('id')->values();
                     $review['student'] = $manualStudent;
                     $review['invoice'] = $manualInvoice;
                     $review['match_basis'] = 'Manually selected in the invoice finder';
-                    $review['reason'] = (int) round((float) $manualInvoice->balance * 100) >= (int) round((float) $selectedLine->amount * 100)
-                        ? null
-                        : 'The selected invoice balance is less than this payment amount.';
-                    $review['ready'] = $review['reason'] === null;
+                    $review['reason'] = null;
+                    $review['applied_amount'] = $appliedCents / 100;
+                    $review['overpayment_amount'] = $overpaymentCents / 100;
+                    $review['ready'] = true;
                     $selectedLine->allocation_review = $review;
                 }
             }
@@ -245,7 +249,12 @@ class BankStudentPaymentAllocationController extends Controller
                     (bool) ($item['confirm_reference_review'] ?? false),
                     (int) $user->id
                 );
-                $posted[] = ['payment_id' => $payment->id, 'receipt_url' => route('admin.payments.receipt', $payment), 'amount' => (float) $payment->amount];
+                $posted[] = [
+                    'payment_id' => $payment->id,
+                    'receipt_url' => route('admin.payments.receipt', $payment),
+                    'amount' => (float) $payment->amount,
+                    'advance_balance' => (float) $payment->advance_balance,
+                ];
             } catch (\Throwable $exception) {
                 report($exception);
                 $errors[] = 'Bank line #' . $id . ': ' . ($exception instanceof ValidationException

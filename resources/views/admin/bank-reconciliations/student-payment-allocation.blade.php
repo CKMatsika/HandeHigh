@@ -23,7 +23,7 @@
             <p class="font-semibold">{{ count(session('allocation_posted')) }} payment(s) posted.</p>
             <div class="mt-2 flex flex-wrap gap-3">
                 @foreach(session('allocation_posted') as $posted)
-                    <a class="underline" target="_blank" href="{{ $posted['receipt_url'] }}">Payment #{{ $posted['payment_id'] }} · ${{ number_format($posted['amount'], 2) }} · Print receipt</a>
+                    <a class="underline" target="_blank" href="{{ $posted['receipt_url'] }}">Payment #{{ $posted['payment_id'] }} · ${{ number_format($posted['amount'], 2) }}@if(($posted['advance_balance'] ?? 0) > 0) (+ ${{ number_format($posted['advance_balance'], 2) }} advance credit)@endif · Print receipt</a>
                 @endforeach
             </div>
         </div>
@@ -129,6 +129,11 @@
                                 </select>
                                 <a href="#" class="invoice-picker-link mt-2 inline-flex rounded-lg border border-indigo-700 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-950" data-url="{{ route('admin.bank-reconciliations.student-payment-allocation.invoice-picker', ['transaction' => $transaction->id]) }}" data-account="{{ $account->id }}" data-page="{{ $transactions->currentPage() }}" data-queue="{{ $deferredMode ? 'deferred' : 'active' }}">Find this student’s invoice manually</a>
                                 <p class="invoice-status mt-1 text-xs text-slate-400" aria-live="polite">Choose the student, then open the invoice finder to review and select their invoice.</p>
+                                @if($invoice && ($review['overpayment_amount'] ?? 0) > 0)
+                                    <p class="mt-2 rounded-lg border border-amber-700/70 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-200">
+                                        Overpayment split: ${{ number_format((float) ($review['applied_amount'] ?? 0), 2) }} clears {{ $invoice->number }} + ${{ number_format((float) $review['overpayment_amount'], 2) }} will be recorded as student advance credit (Prepaid Fees).
+                                    </p>
+                                @endif
                                 @if($review['reference_needs_review'])
                                     <label class="mt-3 flex items-start gap-2 text-xs text-amber-200">
                                         <input type="checkbox" name="items[{{ $transaction->id }}][confirm_reference_review]" value="1" class="mt-0.5 rounded border-amber-700 bg-slate-950">

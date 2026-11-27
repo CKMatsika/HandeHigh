@@ -596,7 +596,7 @@ class AccountingService
     /**
      * Post payment to accounting
      */
-    public function postPayment($payment, $invoice, $selectedAccountId = null): JournalBatch
+    public function postPayment($payment, $invoice, $selectedAccountId = null, ?float $appliedAmount = null): JournalBatch
     {
         $school = $payment->school;
 
@@ -625,32 +625,56 @@ class AccountingService
             $payment->updateQuietly(['account_id' => $cashAccount->id]);
         }
 
-        $feesReceivableAccount = app(\App\Services\Finance\FinancialAccountResolver::class)->getReceivableAccount($school);
+        $resolver = app(\App\Services\Finance\FinancialAccountResolver::class);
+        $feesReceivableAccount = $resolver->getReceivableAccount($school);
+
+        $paymentCents = (int) round((float) $payment->amount * 100);
+        $appliedCents = $appliedAmount !== null
+            ? min($paymentCents, max(0, (int) round($appliedAmount * 100)))
+            : $paymentCents;
+        $advanceCents = max(0, $paymentCents - $appliedCents);
+
+        $entries = [
+            [
+                'account_id' => $cashAccount->id,
+                'entry_type' => 'debit',
+                'amount' => $paymentCents / 100,
+                'memo' => 'Payment for invoice ' . $invoice->number,
+            ],
+        ];
+
+        if ($appliedCents > 0) {
+            $entries[] = [
+                'account_id' => $feesReceivableAccount->id,
+                'entry_type' => 'credit',
+                'amount' => $appliedCents / 100,
+                'memo' => 'Payment for invoice ' . $invoice->number,
+            ];
+        }
+
+        if ($advanceCents > 0) {
+            $prepaidFeesAccount = $resolver->getPrepaidFeesAccount($school);
+            $entries[] = [
+                'account_id' => $prepaidFeesAccount->id,
+                'entry_type' => 'credit',
+                'amount' => $advanceCents / 100,
+                'memo' => 'Overpayment advance credit from invoice ' . $invoice->number,
+            ];
+        }
 
         // Create journal batch
         $journalBatch = $this->createJournalBatch([
             'school_id' => $school->id,
             'transaction_date' => $payment->paid_at,
             'reference_number' => $payment->reference ?? 'PAY-' . $payment->id,
-            'description' => 'Payment for invoice ' . $invoice->number,
+            'description' => $advanceCents > 0
+                ? 'Payment for invoice ' . $invoice->number . ' (includes overpayment advance credit)'
+                : 'Payment for invoice ' . $invoice->number,
             'source_type' => 'payment',
             'source_id' => $payment->id,
             'status' => 'posted',
             'created_by' => auth()->id() ?? $payment->created_by,
-            'entries' => [
-                [
-                    'account_id' => $cashAccount->id,
-                    'entry_type' => 'debit',
-                    'amount' => $payment->amount,
-                    'memo' => 'Payment for invoice ' . $invoice->number,
-                ],
-                [
-                    'account_id' => $feesReceivableAccount->id,
-                    'entry_type' => 'credit',
-                    'amount' => $payment->amount,
-                    'memo' => 'Payment for invoice ' . $invoice->number,
-                ],
-            ],
+            'entries' => $entries,
         ]);
 
         // Create cashbook entry

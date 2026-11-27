@@ -34,21 +34,35 @@
         @else
             <div class="divide-y divide-slate-800">
                 @foreach($invoices as $invoice)
-                    @php($canAcceptPayment = (int) round((float) $invoice->balance * 100) >= (int) round((float) $bankTransaction->amount * 100))
+                    @php
+                        $paymentCents = (int) round((float) $bankTransaction->amount * 100);
+                        $balanceCents = (int) round((float) $invoice->balance * 100);
+                        $overpaymentCents = max(0, $paymentCents - $balanceCents);
+                        $overpaymentAmount = $overpaymentCents / 100;
+                        $appliedAmount = min($paymentCents, $balanceCents) / 100;
+                        $selectUrl = $queue === 'deferred'
+                            ? route('admin.bank-reconciliations.student-payment-allocation.deferred', ['account_id' => $account->id, 'page' => request('page', 1), 'selected_transaction' => $bankTransaction->id, 'student_id' => $student->id, 'invoice_id' => $invoice->id])
+                            : route('admin.bank-reconciliations.student-payment-allocation', ['account_id' => $account->id, 'page' => request('page', 1), 'selected_transaction' => $bankTransaction->id, 'student_id' => $student->id, 'invoice_id' => $invoice->id]);
+                    @endphp
                     <div class="flex flex-wrap items-center justify-between gap-4 p-4">
                         <div class="min-w-56 flex-1">
                             <div class="font-semibold text-white">{{ $invoice->number }}</div>
                             <div class="mt-1 text-xs text-slate-400">Term {{ $invoice->term }} · Academic year {{ $invoice->academic_year }} · Status {{ ucfirst($invoice->status) }}</div>
                             <div class="mt-1 text-xs text-slate-400">Issued {{ $invoice->issued_at?->format('d M Y') ?? '—' }} · Total ${{ number_format((float) $invoice->total_amount, 2) }}</div>
+                            @if($overpaymentCents > 0)
+                                <div class="mt-1.5 text-xs text-amber-300">
+                                    Overpayment split: clears ${{ number_format($appliedAmount, 2) }} balance + ${{ number_format($overpaymentAmount, 2) }} student advance credit.
+                                </div>
+                            @endif
                         </div>
                         <div class="text-right">
                             <div class="text-xs text-slate-400">Outstanding balance</div>
-                            <div class="text-lg font-semibold {{ $canAcceptPayment ? 'text-emerald-300' : 'text-amber-300' }}">${{ number_format((float) $invoice->balance, 2) }}</div>
+                            <div class="text-lg font-semibold {{ $overpaymentCents === 0 ? 'text-emerald-300' : 'text-amber-300' }}">${{ number_format((float) $invoice->balance, 2) }}</div>
                         </div>
-                        @if($canAcceptPayment)
-                            <a href="{{ $queue === 'deferred' ? route('admin.bank-reconciliations.student-payment-allocation.deferred', ['account_id' => $account->id, 'page' => request('page', 1), 'selected_transaction' => $bankTransaction->id, 'student_id' => $student->id, 'invoice_id' => $invoice->id]) : route('admin.bank-reconciliations.student-payment-allocation', ['account_id' => $account->id, 'page' => request('page', 1), 'selected_transaction' => $bankTransaction->id, 'student_id' => $student->id, 'invoice_id' => $invoice->id]) }}" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600">Select this invoice</a>
+                        @if($overpaymentCents === 0)
+                            <a href="{{ $selectUrl }}" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600">Select this invoice</a>
                         @else
-                            <span class="max-w-40 text-right text-xs text-amber-300">Balance is less than this payment; it cannot accept the full amount.</span>
+                            <a href="{{ $selectUrl }}" class="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500">Select (+ ${{ number_format($overpaymentAmount, 2) }} credit)</a>
                         @endif
                     </div>
                 @endforeach
