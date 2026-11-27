@@ -124,7 +124,7 @@ class BankStudentPaymentAllocationService
 
         DB::transaction(function () use ($current, $student, $uniqueNumbers, $normalizedNames, $surname, $uniqueNameMatch, $schoolId, $accountId, $userId, &$deferredCount) {
             $this->reviewableQuery($schoolId, $accountId)->select(['id', 'school_id', 'description'])->reorder()->orderBy('bank_transactions.id')
-                ->chunkById(200, function ($transactions) use ($current, $student, $numbers, $normalizedNames, $surname, $schoolId, $userId, &$deferredCount) {
+                ->chunkById(200, function ($transactions) use ($current, $student, $uniqueNumbers, $normalizedNames, $surname, $uniqueNameMatch, $schoolId, $userId, &$deferredCount) {
                     foreach ($transactions as $transaction) {
                         $source = $this->parseSourceDescription((string) $transaction->description);
                         $matches = (int) $transaction->id === (int) $current->id;
