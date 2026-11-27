@@ -427,6 +427,13 @@ Route::middleware(['auth'])->group(function () {
             Route::get('reports/attendance-register/export', [AcademicReportController::class, 'exportAttendanceRegister'])->name('reports.attendance-register.export');
             Route::get('reports/exam-results', [AcademicReportController::class, 'examResultsRegister'])->name('reports.exam-results');
             Route::get('reports/exam-results/export', [AcademicReportController::class, 'exportExamResultsRegister'])->name('reports.exam-results.export');
+            Route::get('reports/duplicate-records', [AcademicReportController::class, 'duplicateRecords'])->name('reports.duplicate-records');
+            Route::delete('reports/duplicate-records/enrollments/{enrollment}', [AcademicReportController::class, 'deleteDuplicateEnrollment'])
+                ->name('reports.duplicate-records.delete-enrollment')
+                ->middleware('can:delete,enrollment');
+            Route::post('reports/duplicate-records/students/{student}/archive', [AcademicReportController::class, 'archiveDuplicateStudent'])
+                ->name('reports.duplicate-records.archive-student')
+                ->middleware('can:delete,student');
 
             // Bank Reconciliation & Transfers
             Route::get('bank-reconciliations/available-matches', [BankReconciliationController::class, 'availableMatches'])->name('bank-reconciliations.available-matches');

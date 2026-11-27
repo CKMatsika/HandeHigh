@@ -8,6 +8,10 @@ use App\Exports\ExamResultsExport;
 use App\Exports\StudentRegisterExport;
 use App\Exports\SubjectPerformanceExport;
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
+use App\Models\Enrollment;
+use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\School;
 use App\Models\SchoolClass;
 use App\Models\Student;
@@ -15,6 +19,9 @@ use App\Models\Subject;
 use App\Services\Academic\AcademicReportingService;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
 class AcademicReportController extends Controller
@@ -365,5 +372,506 @@ class AcademicReportController extends Controller
 
         $filename = 'exam-results-' . ($school->code ?: $school->id) . '-' . date('Ymd') . '.xlsx';
         return Excel::download(new ExamResultsExport($report), $filename);
+    }
+
+    /**
+     * Report 11: Duplicate Enrollments & Possible Duplicate Students Audit
+     */
+    public function duplicateRecords(Request $request)
+    {
+        $school = $this->getTenantSchool($request);
+        $academicYear = trim((string) $request->input('academic_year', ''));
+        $term = trim((string) $request->input('term', ''));
+        $search = trim((string) $request->input('search', ''));
+        $tab = in_array($request->input('tab'), ['all', 'enrollments', 'students'], true)
+            ? (string) $request->input('tab')
+            : 'all';
+
+        // 1. Duplicate Enrollments (same non-archived student, same academic year & equivalent term)
+        $enrollmentsQuery = Enrollment::with(['student', 'class', 'invoices'])
+            ->where('school_id', $school->id)
+            ->whereHas('student', fn ($sq) => $sq->where('school_id', $school->id)->where('status', '!=', 'archived'));
+
+        if ($academicYear !== '') {
+            $enrollmentsQuery->where('academic_year', $academicYear);
+        }
+        if ($term !== '') {
+            $enrollmentsQuery->whereIn('term', $this->equivalentTermLabels($term));
+        }
+
+        $duplicateEnrollmentGroups = $enrollmentsQuery
+            ->orderBy('student_id')
+            ->orderByDesc('academic_year')
+            ->orderBy('id')
+            ->get()
+            ->groupBy(fn (Enrollment $row) => $this->duplicateEnrollmentKey($row->student_id, $row->academic_year, $row->term))
+            ->filter(fn ($rows) => $rows->count() > 1)
+            ->map(function ($rows) {
+                $student = $rows->first()->student;
+                $items = $rows->map(function (Enrollment $enrollment) {
+                    $allInvoices = $enrollment->invoices;
+                    $activeInvoices = $allInvoices->filter(fn ($inv) => ! in_array(strtolower((string) $inv->status), ['cancelled', 'void', 'deleted'], true));
+                    $totalInvoiced = (float) $activeInvoices->sum('total_amount');
+                    $totalBalance = (float) $activeInvoices->sum('balance');
+                    $totalPaid = max(0.0, $totalInvoiced - $totalBalance);
+
+                    return [
+                        'enrollment' => $enrollment,
+                        'invoices_count' => $allInvoices->count(),
+                        'active_invoices_count' => $activeInvoices->count(),
+                        'invoice_numbers' => $allInvoices->pluck('number')->filter()->values()->all(),
+                        'total_invoiced' => $totalInvoiced,
+                        'total_paid' => $totalPaid,
+                        'total_balance' => $totalBalance,
+                        'can_delete' => $allInvoices->isEmpty(),
+                    ];
+                })->values();
+
+                return [
+                    'student' => $student,
+                    'academic_year' => $rows->first()->academic_year,
+                    'term' => $rows->first()->term,
+                    'rows' => $items,
+                    'has_any_invoice' => $items->contains(fn ($item) => $item['invoices_count'] > 0),
+                ];
+            })
+            ->values();
+
+        if ($search !== '') {
+            $needle = mb_strtolower($search);
+            $duplicateEnrollmentGroups = $duplicateEnrollmentGroups->filter(function ($group) use ($needle) {
+                $s = $group['student'];
+                if (! $s) {
+                    return false;
+                }
+                $haystack = mb_strtolower(implode(' ', array_filter([
+                    $s->id,
+                    $s->first_name,
+                    $s->other_names,
+                    $s->last_name,
+                    $s->admission_number,
+                    $s->registration_number,
+                ])));
+                return str_contains($haystack, $needle);
+            })->values();
+        }
+
+        // 2. Possible Duplicate Students (different ERP IDs sharing normalized full name or admission/registration #)
+        $students = Student::with(['currentEnrollment.class'])
+            ->withCount('enrollments')
+            ->where('school_id', $school->id)
+            ->where('status', '!=', 'archived')
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->orderBy('id')
+            ->get();
+
+        $invoiceStats = Invoice::where('school_id', $school->id)
+            ->whereNotIn('status', ['cancelled', 'void', 'deleted'])
+            ->selectRaw('student_id, COUNT(*) as invoice_count, COALESCE(SUM(total_amount), 0) as total_invoiced, COALESCE(SUM(balance), 0) as total_balance')
+            ->groupBy('student_id')
+            ->get()
+            ->keyBy('student_id');
+
+        $paymentStats = Payment::where('school_id', $school->id)
+            ->where('status', 'completed')
+            ->selectRaw('student_id, COUNT(*) as payment_count, COALESCE(SUM(amount), 0) as total_paid, COALESCE(SUM(advance_balance), 0) as advance_balance')
+            ->groupBy('student_id')
+            ->get()
+            ->keyBy('student_id');
+
+        $candidateGroups = [];
+        $seenMemberSets = [];
+
+        // Group by admission_number / registration_number
+        $byIdentifier = [];
+        foreach ($students as $student) {
+            foreach ([$student->admission_number, $student->registration_number] as $identifier) {
+                $token = $this->normalizeDuplicateToken((string) $identifier);
+                if ($token !== '' && strlen($token) >= 2) {
+                    $byIdentifier[$token][$student->id] = $student;
+                }
+            }
+        }
+        foreach ($byIdentifier as $token => $membersMap) {
+            if (count($membersMap) < 2) {
+                continue;
+            }
+            $ids = array_keys($membersMap);
+            sort($ids);
+            $setKey = implode(',', $ids);
+            if (isset($seenMemberSets[$setKey])) {
+                continue;
+            }
+            $seenMemberSets[$setKey] = true;
+            $candidateGroups[] = [
+                'match_reason' => 'Same admission / registration number',
+                'match_value' => trim((string) (reset($membersMap)->admission_number ?: reset($membersMap)->registration_number)),
+                'members' => collect(array_values($membersMap)),
+            ];
+        }
+
+        // Group by normalized full name (first_name + other_names + last_name)
+        $byName = [];
+        foreach ($students as $student) {
+            $nameToken = $this->normalizeDuplicateToken(implode(' ', array_filter([
+                $student->first_name,
+                $student->other_names,
+                $student->last_name,
+            ])));
+            if ($nameToken !== '' && strlen($nameToken) >= 4) {
+                $byName[$nameToken][$student->id] = $student;
+            }
+        }
+        foreach ($byName as $token => $membersMap) {
+            if (count($membersMap) < 2) {
+                continue;
+            }
+            $ids = array_keys($membersMap);
+            sort($ids);
+            $setKey = implode(',', $ids);
+            if (isset($seenMemberSets[$setKey])) {
+                continue;
+            }
+            $seenMemberSets[$setKey] = true;
+            $first = reset($membersMap);
+            $candidateGroups[] = [
+                'match_reason' => 'Same full name',
+                'match_value' => trim(implode(' ', array_filter([$first->first_name, $first->other_names, $first->last_name]))),
+                'members' => collect(array_values($membersMap)),
+            ];
+        }
+
+        $duplicateStudentGroups = collect($candidateGroups)->map(function ($group) use ($invoiceStats, $paymentStats) {
+            $members = $group['members']->map(function (Student $student) use ($invoiceStats, $paymentStats) {
+                $inv = $invoiceStats->get($student->id);
+                $pay = $paymentStats->get($student->id);
+                $invoiceCount = (int) ($inv->invoice_count ?? 0);
+                $totalInvoiced = (float) ($inv->total_invoiced ?? 0);
+                $totalBalance = (float) ($inv->total_balance ?? 0);
+                $paymentCount = (int) ($pay->payment_count ?? 0);
+                $totalPaid = (float) ($pay->total_paid ?? 0);
+                $advanceBalance = (float) ($pay->advance_balance ?? 0);
+                $hasFinancialRecords = $invoiceCount > 0 || $paymentCount > 0;
+
+                return [
+                    'student' => $student,
+                    'enrollments_count' => (int) ($student->enrollments_count ?? 0),
+                    'invoice_count' => $invoiceCount,
+                    'total_invoiced' => $totalInvoiced,
+                    'total_paid' => $totalPaid,
+                    'total_balance' => $totalBalance,
+                    'advance_balance' => $advanceBalance,
+                    'payment_count' => $paymentCount,
+                    'has_financial_records' => $hasFinancialRecords,
+                    'can_archive' => ! $hasFinancialRecords,
+                ];
+            })->values();
+
+            return [
+                'match_reason' => $group['match_reason'],
+                'match_value' => $group['match_value'],
+                'members' => $members,
+                'any_invoiced' => $members->contains(fn ($m) => $m['invoice_count'] > 0),
+            ];
+        })->values();
+
+        if ($search !== '') {
+            $needle = mb_strtolower($search);
+            $duplicateStudentGroups = $duplicateStudentGroups->filter(function ($group) use ($needle) {
+                return $group['members']->contains(function ($m) use ($needle) {
+                    $s = $m['student'];
+                    $haystack = mb_strtolower(implode(' ', array_filter([
+                        $s->id,
+                        $s->first_name,
+                        $s->other_names,
+                        $s->last_name,
+                        $s->admission_number,
+                        $s->registration_number,
+                    ])));
+                    return str_contains($haystack, $needle);
+                });
+            })->values();
+        }
+
+        $academicYearOptions = Enrollment::where('school_id', $school->id)
+            ->whereNotNull('academic_year')
+            ->where('academic_year', '!=', '')
+            ->distinct()
+            ->orderByDesc('academic_year')
+            ->pluck('academic_year');
+
+        $summary = [
+            'duplicate_enrollment_groups' => $duplicateEnrollmentGroups->count(),
+            'duplicate_enrollment_rows' => $duplicateEnrollmentGroups->sum(fn ($g) => $g['rows']->count()),
+            'fixable_duplicate_enrollments' => $duplicateEnrollmentGroups->sum(fn ($g) => $g['rows']->where('can_delete', true)->count()),
+            'duplicate_student_groups' => $duplicateStudentGroups->count(),
+            'duplicate_student_profiles' => $duplicateStudentGroups->sum(fn ($g) => $g['members']->count()),
+            'archivable_duplicate_students' => $duplicateStudentGroups->sum(fn ($g) => $g['members']->where('can_archive', true)->count()),
+        ];
+
+        return view('admin.reports.duplicate-records', [
+            'school' => $school,
+            'duplicateEnrollmentGroups' => $duplicateEnrollmentGroups,
+            'duplicateStudentGroups' => $duplicateStudentGroups,
+            'academicYearOptions' => $academicYearOptions,
+            'summary' => $summary,
+            'filters' => [
+                'academic_year' => $academicYear,
+                'term' => $term,
+                'search' => $search,
+                'tab' => $tab,
+            ],
+        ]);
+    }
+
+    public function deleteDuplicateEnrollment(Request $request, Enrollment $enrollment)
+    {
+        $school = $this->getTenantSchool($request);
+        $user = $request->user();
+
+        if ($enrollment->school_id !== $school->id) {
+            abort(403);
+        }
+
+        $redirectParams = $request->only(['academic_year', 'term', 'search', 'tab']);
+
+        try {
+            $studentName = DB::transaction(function () use ($enrollment, $school, $user, $request) {
+                $target = Enrollment::where('school_id', $school->id)
+                    ->whereKey($enrollment->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $target) {
+                    throw ValidationException::withMessages(['enrollment' => 'This enrollment has already been removed.']);
+                }
+
+                $termLabels = $this->equivalentTermLabels((string) $target->term);
+                $siblings = Enrollment::where('school_id', $school->id)
+                    ->where('student_id', $target->student_id)
+                    ->where('academic_year', $target->academic_year)
+                    ->whereIn('term', $termLabels)
+                    ->lockForUpdate()
+                    ->orderByDesc('id')
+                    ->get();
+
+                $otherSiblings = $siblings->where('id', '!=', $target->id)->values();
+                if ($otherSiblings->isEmpty()) {
+                    throw ValidationException::withMessages(['enrollment' => 'Only duplicate enrollments can be deleted. This is the only enrollment for that student in this year and term.']);
+                }
+
+                if ($target->invoices()->exists()) {
+                    throw ValidationException::withMessages(['enrollment' => 'This duplicate enrollment has linked invoices and cannot be deleted.']);
+                }
+
+                $remainingForPeriod = $otherSiblings->firstWhere('status', 'active') ?? $otherSiblings->first();
+
+                if (Schema::hasTable('admission_applications')) {
+                    DB::table('admission_applications')
+                        ->where('school_id', $school->id)
+                        ->where('enrollment_id', $target->id)
+                        ->update(['enrollment_id' => $remainingForPeriod->id]);
+                }
+
+                $deletedSnapshot = $target->only(['id', 'student_id', 'class_id', 'academic_year', 'term', 'grade', 'class_name', 'is_boarding', 'student_type', 'has_transport', 'status']);
+                $studentId = $target->student_id;
+                $target->delete();
+
+                $student = Student::where('school_id', $school->id)->whereKey($studentId)->lockForUpdate()->first();
+                if ($student) {
+                    $remainingEnrollment = Enrollment::with('class')
+                        ->where('school_id', $school->id)
+                        ->where('student_id', $student->id)
+                        ->where('status', 'active')
+                        ->orderByDesc('id')
+                        ->first()
+                        ?? Enrollment::with('class')
+                            ->where('school_id', $school->id)
+                            ->where('student_id', $student->id)
+                            ->orderByDesc('id')
+                            ->first();
+
+                    if ($remainingEnrollment) {
+                        $updates = [
+                            'grade' => $remainingEnrollment->class?->grade ?? $remainingEnrollment->grade,
+                            'class_name' => $remainingEnrollment->class?->name ?? $remainingEnrollment->class_name,
+                            'is_boarding' => $remainingEnrollment->isBoarder(),
+                            'has_transport' => (bool) $remainingEnrollment->has_transport,
+                        ];
+                        if ($remainingEnrollment->status === 'active' && $student->status !== 'archived') {
+                            $updates['status'] = 'active';
+                        }
+                        $student->update($updates);
+                    }
+                }
+
+                AuditLog::create([
+                    'school_id' => $school->id,
+                    'user_id' => $user?->id,
+                    'action' => 'duplicate_enrollment_deleted',
+                    'model_type' => Enrollment::class,
+                    'model_id' => $deletedSnapshot['id'],
+                    'module' => 'academic',
+                    'old_values' => $deletedSnapshot,
+                    'new_values' => [
+                        'kept_enrollment_id' => $remainingForPeriod->id,
+                        'student_id' => $studentId,
+                        'source' => 'duplicate_records_report',
+                    ],
+                    'description' => 'Deleted duplicate enrollment from Duplicate Records Audit report and synced Student Management.',
+                    'ip_address' => $request->ip(),
+                    'user_agent' => substr((string) $request->userAgent(), 0, 255),
+                ]);
+
+                return $student ? trim($student->first_name . ' ' . $student->last_name) : 'Student';
+            });
+        } catch (ValidationException $e) {
+            return redirect()->route('admin.reports.duplicate-records', $redirectParams)
+                ->with('error', collect($e->errors())->flatten()->first() ?? 'Could not delete duplicate enrollment.');
+        }
+
+        return redirect()->route('admin.reports.duplicate-records', $redirectParams)
+            ->with('status', "Duplicate enrollment removed for {$studentName}. Their remaining enrollment was synced to Student Management.");
+    }
+
+    public function archiveDuplicateStudent(Request $request, Student $student)
+    {
+        $school = $this->getTenantSchool($request);
+        $user = $request->user();
+
+        if ($student->school_id !== $school->id) {
+            abort(403);
+        }
+
+        $redirectParams = $request->only(['academic_year', 'term', 'search', 'tab']);
+
+        try {
+            $studentName = DB::transaction(function () use ($student, $school, $user, $request) {
+                $target = Student::where('school_id', $school->id)
+                    ->whereKey($student->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($target->status === 'archived') {
+                    throw ValidationException::withMessages(['student' => 'This student is already archived.']);
+                }
+
+                $hasInvoices = Invoice::where('school_id', $school->id)
+                    ->where('student_id', $target->id)
+                    ->whereNotIn('status', ['cancelled', 'void', 'deleted'])
+                    ->exists();
+                $hasPayments = Payment::where('school_id', $school->id)
+                    ->where('student_id', $target->id)
+                    ->where('status', 'completed')
+                    ->exists();
+
+                if ($hasInvoices || $hasPayments) {
+                    throw ValidationException::withMessages([
+                        'student' => 'This student profile has active invoices or completed payments and cannot be archived from the duplicate report. Review their Finance tab first.',
+                    ]);
+                }
+
+                // Verify another non-archived student matches by full name or admission/registration number
+                $targetNameToken = $this->normalizeDuplicateToken(implode(' ', array_filter([
+                    $target->first_name,
+                    $target->other_names,
+                    $target->last_name,
+                ])));
+                $targetIds = array_values(array_filter([
+                    $this->normalizeDuplicateToken((string) $target->admission_number),
+                    $this->normalizeDuplicateToken((string) $target->registration_number),
+                ]));
+
+                $hasSibling = Student::where('school_id', $school->id)
+                    ->where('status', '!=', 'archived')
+                    ->where('id', '!=', $target->id)
+                    ->get(['id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number'])
+                    ->contains(function (Student $other) use ($targetNameToken, $targetIds) {
+                        $otherNameToken = $this->normalizeDuplicateToken(implode(' ', array_filter([
+                            $other->first_name,
+                            $other->other_names,
+                            $other->last_name,
+                        ])));
+                        if ($targetNameToken !== '' && $otherNameToken === $targetNameToken) {
+                            return true;
+                        }
+                        foreach ([$other->admission_number, $other->registration_number] as $idVal) {
+                            $tok = $this->normalizeDuplicateToken((string) $idVal);
+                            if ($tok !== '' && in_array($tok, $targetIds, true)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    });
+
+                if (! $hasSibling) {
+                    throw ValidationException::withMessages([
+                        'student' => 'No matching duplicate student profile remains for this record. It was not archived.',
+                    ]);
+                }
+
+                Enrollment::where('school_id', $school->id)
+                    ->where('student_id', $target->id)
+                    ->where('status', 'active')
+                    ->update(['status' => 'archived', 'updated_at' => now()]);
+
+                $previousStatus = $target->status;
+                $target->update([
+                    'status_before_archive' => $previousStatus,
+                    'status' => 'archived',
+                    'archived_at' => now(),
+                    'archived_by' => $user?->id,
+                    'archive_reason' => 'Archived as duplicate student from Duplicate Records Audit report.',
+                ]);
+
+                AuditLog::create([
+                    'school_id' => $school->id,
+                    'user_id' => $user?->id,
+                    'action' => 'duplicate_student_archived',
+                    'model_type' => Student::class,
+                    'model_id' => $target->id,
+                    'module' => 'academic',
+                    'old_values' => ['status' => $previousStatus],
+                    'new_values' => ['status' => 'archived', 'source' => 'duplicate_records_report'],
+                    'description' => 'Archived un-invoiced duplicate student profile from Duplicate Records Audit report.',
+                    'ip_address' => $request->ip(),
+                    'user_agent' => substr((string) $request->userAgent(), 0, 255),
+                ]);
+
+                return trim($target->first_name . ' ' . $target->last_name) . ' (ERP ID ' . $target->id . ')';
+            });
+        } catch (ValidationException $e) {
+            return redirect()->route('admin.reports.duplicate-records', $redirectParams)
+                ->with('error', collect($e->errors())->flatten()->first() ?? 'Could not archive duplicate student.');
+        }
+
+        return redirect()->route('admin.reports.duplicate-records', $redirectParams)
+            ->with('status', "Archived duplicate student profile {$studentName}. You can restore it anytime under Student Management → Archived Students.");
+    }
+
+    private function duplicateEnrollmentKey(int|string $studentId, ?string $academicYear, ?string $term): string
+    {
+        $termLabels = $this->equivalentTermLabels((string) $term);
+        $normalizedTerm = preg_replace('/[^a-z0-9]/', '', mb_strtolower(trim((string) ($termLabels[0] ?? $term))));
+
+        return implode('|', [$studentId, trim((string) $academicYear), $normalizedTerm]);
+    }
+
+    private function equivalentTermLabels(string $term): array
+    {
+        $normalized = preg_replace('/[^a-z0-9]/', '', mb_strtolower(trim($term)));
+
+        return match ($normalized) {
+            '1', 'term1', 'firstterm' => ['1', 'Term 1', 'Term1', 'First Term'],
+            '2', 'term2', 'secondterm' => ['2', 'Term 2', 'Term2', 'Second Term'],
+            '3', 'term3', 'thirdterm' => ['3', 'Term 3', 'Term3', 'Third Term'],
+            default => [$term],
+        };
+    }
+
+    private function normalizeDuplicateToken(string $value): string
+    {
+        return mb_strtolower(preg_replace('/[^\pL\pN]+/u', '', trim($value)) ?? '');
     }
 }
