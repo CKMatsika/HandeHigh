@@ -190,9 +190,10 @@ Route::middleware(['auth'])->group(function () {
             Route::get('enrollments/bulk-create', [EnrollmentController::class, 'bulkCreate'])->name('enrollments.bulk-create');
             Route::post('enrollments/bulk-store', [EnrollmentController::class, 'bulkStore'])->name('enrollments.bulk-store');
             Route::get('enrollments/template', [EnrollmentController::class, 'downloadTemplate'])->name('enrollments.template');
-            Route::resource('enrollments', EnrollmentController::class)->only(['index', 'create', 'store', 'show', 'edit', 'update'])
+            Route::resource('enrollments', EnrollmentController::class)->only(['index', 'create', 'store', 'show', 'edit', 'update', 'destroy'])
                 ->middlewareFor('show', 'can:view,enrollment')
-                ->middlewareFor(['edit', 'update'], 'can:update,enrollment');
+                ->middlewareFor(['edit', 'update'], 'can:update,enrollment')
+                ->middlewareFor('destroy', 'can:delete,enrollment');
 
             Route::prefix('admissions')->name('admissions.')->group(function () {
                 Route::get('/', [\App\Http\Controllers\Admin\AdmissionApplicationController::class, 'index'])->name('index')->middleware('permission:admissions.view');

@@ -46,18 +46,22 @@ class StudentController extends Controller
         $classMapping = app(\App\Services\StudentClassMappingService::class);
 
         if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('first_name', 'like', "%{$search}%")
-                  ->orWhere('other_names', 'like', "%{$search}%")
-                  ->orWhere('last_name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%")
-                  ->orWhere('admission_number', 'like', "%{$search}%")
-                  ->orWhere('registration_number', 'like', "%{$search}%");
-                if (ctype_digit((string) $search)) {
-                    $q->orWhere('id', (int) $search);
-                }
-            });
+            $search = trim((string) $request->search);
+            $terms = preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+            foreach ($terms as $term) {
+                $query->where(function ($q) use ($term) {
+                    $q->where('first_name', 'like', "%{$term}%")
+                      ->orWhere('other_names', 'like', "%{$term}%")
+                      ->orWhere('last_name', 'like', "%{$term}%")
+                      ->orWhere('email', 'like', "%{$term}%")
+                      ->orWhere('admission_number', 'like', "%{$term}%")
+                      ->orWhere('registration_number', 'like', "%{$term}%");
+                    if (ctype_digit($term)) {
+                        $q->orWhere('id', (int) $term);
+                    }
+                });
+            }
         }
 
         if ($request->filled('grade')) {

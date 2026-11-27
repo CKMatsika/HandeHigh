@@ -196,6 +196,24 @@
                                     <a href="{{ route('admin.enrollments.show', $enrollment) }}" class="rounded-full bg-slate-800 px-3 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700 transition">View</a>
                                     <a href="{{ route('admin.enrollments.edit', $enrollment) }}" class="rounded-full bg-indigo-500 px-3 py-1 text-[11px] font-medium text-white hover:bg-indigo-600 transition">Edit</a>
                                     <a href="{{ route('admin.enrollments.print', $enrollment) }}" class="rounded-full border border-slate-700 bg-slate-950/60 px-3 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800 transition">Print</a>
+                                    @if($enrollment->possible_duplicate)
+                                        @can('delete', $enrollment)
+                                            @if($enrollment->invoices->isEmpty())
+                                                <form method="POST" action="{{ route('admin.enrollments.destroy', array_merge(['enrollment' => $enrollment], request()->only(['search', 'academic_year', 'term', 'grade', 'class_name', 'stream', 'residency', 'gender', 'status', 'page']))) }}"
+                                                    onsubmit="return confirm('Delete this duplicate enrollment for {{ addslashes(trim(($student?->first_name ?? '') . ' ' . ($student?->last_name ?? ''))) }}? The remaining enrollment will be kept and synced to Student Management.');">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit" class="rounded-full border border-rose-500/50 bg-rose-500/15 px-3 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/30 transition">
+                                                        Delete Duplicate
+                                                    </button>
+                                                </form>
+                                            @else
+                                                <span class="inline-flex items-center rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] text-slate-400" title="This enrollment has linked invoices. Delete the duplicate enrollment without invoices instead.">
+                                                    Linked invoice
+                                                </span>
+                                            @endif
+                                        @endcan
+                                    @endif
                                 </div>
                             </td>
                         </tr>

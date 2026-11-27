@@ -15,6 +15,20 @@
         <div class="flex flex-wrap gap-2">
             <a href="{{ route('admin.enrollments.edit', $enrollment) }}" class="inline-flex items-center rounded-full bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-600 transition">Edit</a>
             <a href="{{ route('admin.enrollments.print', $enrollment) }}" class="inline-flex items-center rounded-full border border-slate-700 bg-slate-900/80 px-4 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition">Print</a>
+            @if(!empty($isPossibleDuplicate))
+                @can('delete', $enrollment)
+                    @if($enrollment->invoices->isEmpty())
+                        <form method="POST" action="{{ route('admin.enrollments.destroy', $enrollment) }}"
+                            onsubmit="return confirm('Delete this duplicate enrollment for {{ addslashes(trim(($student?->first_name ?? '') . ' ' . ($student?->last_name ?? ''))) }}? The remaining enrollment will be kept and synced to Student Management.');">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="inline-flex items-center rounded-full border border-rose-500/50 bg-rose-500/15 px-4 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/30 transition">
+                                Delete Duplicate
+                            </button>
+                        </form>
+                    @endif
+                @endcan
+            @endif
             <a href="{{ route('admin.enrollments.index') }}" class="inline-flex items-center rounded-full border border-slate-700 bg-slate-900/80 px-4 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition">Back</a>
         </div>
     </div>

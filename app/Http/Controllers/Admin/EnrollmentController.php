@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Enrollment;
 use App\Models\FeeStructure;
 use App\Models\Guardian;
@@ -15,6 +16,8 @@ use App\Imports\EnrollmentsImport;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
 class EnrollmentController extends Controller
@@ -231,9 +234,17 @@ class EnrollmentController extends Controller
 
         $enrollment->load(['student.guardians', 'invoices.items', 'invoices.allocations']);
 
+        $isPossibleDuplicate = Enrollment::where('school_id', $school->id)
+            ->where('student_id', $enrollment->student_id)
+            ->where('academic_year', $enrollment->academic_year)
+            ->whereIn('term', $this->equivalentTermLabels((string) $enrollment->term))
+            ->where('id', '!=', $enrollment->id)
+            ->exists();
+
         return view('admin.enrollments.show', [
             'school' => $school,
             'enrollment' => $enrollment,
+            'isPossibleDuplicate' => $isPossibleDuplicate,
         ]);
     }
 
@@ -351,6 +362,141 @@ class EnrollmentController extends Controller
         return redirect()
             ->route('admin.enrollments.show', $enrollment)
             ->with('status', 'Enrollment updated successfully.');
+    }
+
+    public function destroy(Request $request, Enrollment $enrollment)
+    {
+        $user = Auth::user();
+        $school = $user?->school;
+
+        if (! $school || $enrollment->school_id !== $school->id) {
+            abort(403);
+        }
+
+        try {
+            $studentName = DB::transaction(function () use ($enrollment, $school, $user, $request) {
+                $target = Enrollment::where('school_id', $school->id)
+                    ->whereKey($enrollment->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $target) {
+                    throw ValidationException::withMessages([
+                        'enrollment' => 'This enrollment has already been removed.',
+                    ]);
+                }
+
+                $termLabels = $this->equivalentTermLabels((string) $target->term);
+                $siblings = Enrollment::where('school_id', $school->id)
+                    ->where('student_id', $target->student_id)
+                    ->where('academic_year', $target->academic_year)
+                    ->whereIn('term', $termLabels)
+                    ->lockForUpdate()
+                    ->orderByDesc('id')
+                    ->get();
+
+                $otherSiblings = $siblings->where('id', '!=', $target->id)->values();
+
+                if ($otherSiblings->isEmpty()) {
+                    throw ValidationException::withMessages([
+                        'enrollment' => 'Only duplicate enrollments can be deleted. This is the only enrollment for this student in that academic year and term.',
+                    ]);
+                }
+
+                if ($target->invoices()->exists()) {
+                    throw ValidationException::withMessages([
+                        'enrollment' => 'This duplicate enrollment has linked invoices and cannot be deleted. Delete the duplicate enrollment that has no linked invoice instead.',
+                    ]);
+                }
+
+                $remainingForPeriod = $otherSiblings->firstWhere('status', 'active') ?? $otherSiblings->first();
+
+                if (Schema::hasTable('admission_applications')) {
+                    DB::table('admission_applications')
+                        ->where('school_id', $school->id)
+                        ->where('enrollment_id', $target->id)
+                        ->update(['enrollment_id' => $remainingForPeriod->id]);
+                }
+
+                $deletedSnapshot = $target->only([
+                    'id',
+                    'student_id',
+                    'class_id',
+                    'academic_year',
+                    'term',
+                    'grade',
+                    'class_name',
+                    'is_boarding',
+                    'student_type',
+                    'has_transport',
+                    'status',
+                ]);
+
+                $studentId = $target->student_id;
+                $target->delete();
+
+                $student = Student::where('school_id', $school->id)
+                    ->whereKey($studentId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($student) {
+                    $remainingEnrollment = Enrollment::with('class')
+                        ->where('school_id', $school->id)
+                        ->where('student_id', $student->id)
+                        ->where('status', 'active')
+                        ->orderByDesc('id')
+                        ->first()
+                        ?? Enrollment::with('class')
+                            ->where('school_id', $school->id)
+                            ->where('student_id', $student->id)
+                            ->orderByDesc('id')
+                            ->first();
+
+                    if ($remainingEnrollment) {
+                        $updates = [
+                            'grade' => $remainingEnrollment->class?->grade ?? $remainingEnrollment->grade,
+                            'class_name' => $remainingEnrollment->class?->name ?? $remainingEnrollment->class_name,
+                            'is_boarding' => $remainingEnrollment->isBoarder(),
+                            'has_transport' => (bool) $remainingEnrollment->has_transport,
+                        ];
+
+                        if ($remainingEnrollment->status === 'active' && $student->status !== 'archived') {
+                            $updates['status'] = 'active';
+                        }
+
+                        $student->update($updates);
+                    }
+                }
+
+                AuditLog::create([
+                    'school_id' => $school->id,
+                    'user_id' => $user->id,
+                    'action' => 'duplicate_enrollment_deleted',
+                    'model_type' => Enrollment::class,
+                    'model_id' => $deletedSnapshot['id'],
+                    'module' => 'academic',
+                    'old_values' => $deletedSnapshot,
+                    'new_values' => [
+                        'kept_enrollment_id' => $remainingForPeriod->id,
+                        'student_id' => $studentId,
+                    ],
+                    'description' => 'Deleted duplicate enrollment and synchronized student profile in Student Management.',
+                    'ip_address' => $request->ip(),
+                    'user_agent' => substr((string) $request->userAgent(), 0, 255),
+                ]);
+
+                return $student ? trim($student->first_name . ' ' . $student->last_name) : 'Student';
+            });
+        } catch (ValidationException $e) {
+            return redirect()
+                ->route('admin.enrollments.index', $request->only(['search', 'academic_year', 'term', 'grade', 'class_name', 'stream', 'residency', 'gender', 'status', 'page']))
+                ->with('error', collect($e->errors())->flatten()->first() ?? 'Could not delete duplicate enrollment.');
+        }
+
+        return redirect()
+            ->route('admin.enrollments.index', $request->only(['search', 'academic_year', 'term', 'grade', 'class_name', 'stream', 'residency', 'gender', 'status', 'page']))
+            ->with('status', "Duplicate enrollment removed for {$studentName}. Their remaining enrollment has been synced to Student Management.");
     }
 
     public function print(Enrollment $enrollment)
