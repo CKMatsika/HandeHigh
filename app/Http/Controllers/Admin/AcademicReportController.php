@@ -563,7 +563,7 @@ class AcademicReportController extends Controller
         $duplicateStudentGroups = collect();
         if (! empty($duplicateStudentIdList)) {
             $matchedStudents = Student::select(['id', 'school_id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number', 'grade', 'class_name', 'status'])
-                ->with(['currentEnrollment:id,student_id,class_id,grade,class_name,status', 'currentEnrollment.class:id,grade,name'])
+                ->with(['currentEnrollment.class:id,grade,name'])
                 ->withCount('enrollments')
                 ->where('school_id', $school->id)
                 ->whereIn('id', $duplicateStudentIdList)
