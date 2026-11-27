@@ -387,55 +387,84 @@ class AcademicReportController extends Controller
             ? (string) $request->input('tab')
             : 'all';
 
-        // 1. Duplicate Enrollments (same non-archived student, same academic year & equivalent term)
-        $enrollmentsQuery = Enrollment::with(['student', 'class', 'invoices'])
-            ->where('school_id', $school->id)
-            ->whereHas('student', fn ($sq) => $sq->where('school_id', $school->id)->where('status', '!=', 'archived'));
+        // 1. Duplicate Enrollments — Step 1: lightweight raw scan to find ONLY duplicate enrollment IDs
+        $rawEnrollmentsQuery = DB::table('enrollments')
+            ->join('students', 'students.id', '=', 'enrollments.student_id')
+            ->where('enrollments.school_id', $school->id)
+            ->where('students.school_id', $school->id)
+            ->where('students.status', '!=', 'archived')
+            ->select(['enrollments.id', 'enrollments.student_id', 'enrollments.academic_year', 'enrollments.term']);
 
         if ($academicYear !== '') {
-            $enrollmentsQuery->where('academic_year', $academicYear);
+            $rawEnrollmentsQuery->where('enrollments.academic_year', $academicYear);
         }
         if ($term !== '') {
-            $enrollmentsQuery->whereIn('term', $this->equivalentTermLabels($term));
+            $rawEnrollmentsQuery->whereIn('enrollments.term', $this->equivalentTermLabels($term));
         }
 
-        $duplicateEnrollmentGroups = $enrollmentsQuery
-            ->orderBy('student_id')
-            ->orderByDesc('academic_year')
-            ->orderBy('id')
-            ->get()
-            ->groupBy(fn (Enrollment $row) => $this->duplicateEnrollmentKey($row->student_id, $row->academic_year, $row->term))
-            ->filter(fn ($rows) => $rows->count() > 1)
-            ->map(function ($rows) {
-                $student = $rows->first()->student;
-                $items = $rows->map(function (Enrollment $enrollment) {
-                    $allInvoices = $enrollment->invoices;
-                    $activeInvoices = $allInvoices->filter(fn ($inv) => ! in_array(strtolower((string) $inv->status), ['cancelled', 'void', 'deleted'], true));
-                    $totalInvoiced = (float) $activeInvoices->sum('total_amount');
-                    $totalBalance = (float) $activeInvoices->sum('balance');
-                    $totalPaid = max(0.0, $totalInvoiced - $totalBalance);
+        $groupedEnrollmentIds = [];
+        foreach ($rawEnrollmentsQuery->cursor() as $row) {
+            $key = $this->duplicateEnrollmentKey($row->student_id, $row->academic_year, $row->term);
+            $groupedEnrollmentIds[$key][] = (int) $row->id;
+        }
+
+        $duplicateEnrollmentIds = [];
+        foreach ($groupedEnrollmentIds as $ids) {
+            if (count($ids) > 1) {
+                foreach ($ids as $id) {
+                    $duplicateEnrollmentIds[] = $id;
+                }
+            }
+        }
+        unset($groupedEnrollmentIds);
+
+        // Step 2: Hydrate ONLY the actual duplicate enrollments (minimal columns)
+        $duplicateEnrollmentGroups = collect();
+        if (! empty($duplicateEnrollmentIds)) {
+            $duplicateEnrollmentGroups = Enrollment::with([
+                'student:id,school_id,first_name,other_names,last_name,admission_number,registration_number,status',
+                'class:id,grade,name',
+                'invoices:id,enrollment_id,number,status,total_amount,balance',
+            ])
+                ->where('school_id', $school->id)
+                ->whereIn('id', $duplicateEnrollmentIds)
+                ->orderBy('student_id')
+                ->orderByDesc('academic_year')
+                ->orderBy('id')
+                ->get()
+                ->groupBy(fn (Enrollment $row) => $this->duplicateEnrollmentKey($row->student_id, $row->academic_year, $row->term))
+                ->filter(fn ($rows) => $rows->count() > 1)
+                ->map(function ($rows) {
+                    $student = $rows->first()->student;
+                    $items = $rows->map(function (Enrollment $enrollment) {
+                        $allInvoices = $enrollment->invoices;
+                        $activeInvoices = $allInvoices->filter(fn ($inv) => ! in_array(strtolower((string) $inv->status), ['cancelled', 'void', 'deleted'], true));
+                        $totalInvoiced = (float) $activeInvoices->sum('total_amount');
+                        $totalBalance = (float) $activeInvoices->sum('balance');
+                        $totalPaid = max(0.0, $totalInvoiced - $totalBalance);
+
+                        return [
+                            'enrollment' => $enrollment,
+                            'invoices_count' => $allInvoices->count(),
+                            'active_invoices_count' => $activeInvoices->count(),
+                            'invoice_numbers' => $allInvoices->pluck('number')->filter()->values()->all(),
+                            'total_invoiced' => $totalInvoiced,
+                            'total_paid' => $totalPaid,
+                            'total_balance' => $totalBalance,
+                            'can_delete' => $allInvoices->isEmpty(),
+                        ];
+                    })->values();
 
                     return [
-                        'enrollment' => $enrollment,
-                        'invoices_count' => $allInvoices->count(),
-                        'active_invoices_count' => $activeInvoices->count(),
-                        'invoice_numbers' => $allInvoices->pluck('number')->filter()->values()->all(),
-                        'total_invoiced' => $totalInvoiced,
-                        'total_paid' => $totalPaid,
-                        'total_balance' => $totalBalance,
-                        'can_delete' => $allInvoices->isEmpty(),
+                        'student' => $student,
+                        'academic_year' => $rows->first()->academic_year,
+                        'term' => $rows->first()->term,
+                        'rows' => $items,
+                        'has_any_invoice' => $items->contains(fn ($item) => $item['invoices_count'] > 0),
                     ];
-                })->values();
-
-                return [
-                    'student' => $student,
-                    'academic_year' => $rows->first()->academic_year,
-                    'term' => $rows->first()->term,
-                    'rows' => $items,
-                    'has_any_invoice' => $items->contains(fn ($item) => $item['invoices_count'] > 0),
-                ];
-            })
-            ->values();
+                })
+                ->values();
+        }
 
         if ($search !== '') {
             $needle = mb_strtolower($search);
@@ -456,44 +485,35 @@ class AcademicReportController extends Controller
             })->values();
         }
 
-        // 2. Possible Duplicate Students (different ERP IDs sharing normalized full name or admission/registration #)
-        $students = Student::with(['currentEnrollment.class'])
-            ->withCount('enrollments')
+        // 2. Possible Duplicate Students — Step 1: lightweight raw scan for duplicate student IDs only
+        $byIdentifier = [];
+        $byName = [];
+        $rawStudents = DB::table('students')
             ->where('school_id', $school->id)
             ->where('status', '!=', 'archived')
-            ->orderBy('last_name')
-            ->orderBy('first_name')
-            ->orderBy('id')
-            ->get();
+            ->select(['id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number'])
+            ->orderBy('id');
 
-        $invoiceStats = Invoice::where('school_id', $school->id)
-            ->whereNotIn('status', ['cancelled', 'void', 'deleted'])
-            ->selectRaw('student_id, COUNT(*) as invoice_count, COALESCE(SUM(total_amount), 0) as total_invoiced, COALESCE(SUM(balance), 0) as total_balance')
-            ->groupBy('student_id')
-            ->get()
-            ->keyBy('student_id');
-
-        $paymentStats = Payment::where('school_id', $school->id)
-            ->where('status', 'completed')
-            ->selectRaw('student_id, COUNT(*) as payment_count, COALESCE(SUM(amount), 0) as total_paid, COALESCE(SUM(advance_balance), 0) as advance_balance')
-            ->groupBy('student_id')
-            ->get()
-            ->keyBy('student_id');
+        foreach ($rawStudents->cursor() as $row) {
+            $id = (int) $row->id;
+            foreach ([$row->admission_number, $row->registration_number] as $identifier) {
+                $token = $this->normalizeDuplicateToken((string) $identifier);
+                if ($token !== '' && strlen($token) >= 2) {
+                    $byIdentifier[$token][$id] = trim((string) $identifier);
+                }
+            }
+            $fullName = trim(implode(' ', array_filter([$row->first_name, $row->other_names, $row->last_name])));
+            $nameToken = $this->normalizeDuplicateToken($fullName);
+            if ($nameToken !== '' && strlen($nameToken) >= 4) {
+                $byName[$nameToken][$id] = $fullName;
+            }
+        }
 
         $candidateGroups = [];
         $seenMemberSets = [];
+        $duplicateStudentIds = [];
 
-        // Group by admission_number / registration_number
-        $byIdentifier = [];
-        foreach ($students as $student) {
-            foreach ([$student->admission_number, $student->registration_number] as $identifier) {
-                $token = $this->normalizeDuplicateToken((string) $identifier);
-                if ($token !== '' && strlen($token) >= 2) {
-                    $byIdentifier[$token][$student->id] = $student;
-                }
-            }
-        }
-        foreach ($byIdentifier as $token => $membersMap) {
+        foreach ($byIdentifier as $membersMap) {
             if (count($membersMap) < 2) {
                 continue;
             }
@@ -504,26 +524,18 @@ class AcademicReportController extends Controller
                 continue;
             }
             $seenMemberSets[$setKey] = true;
+            foreach ($ids as $id) {
+                $duplicateStudentIds[$id] = true;
+            }
             $candidateGroups[] = [
                 'match_reason' => 'Same admission / registration number',
-                'match_value' => trim((string) (reset($membersMap)->admission_number ?: reset($membersMap)->registration_number)),
-                'members' => collect(array_values($membersMap)),
+                'match_value' => (string) reset($membersMap),
+                'member_ids' => $ids,
             ];
         }
+        unset($byIdentifier);
 
-        // Group by normalized full name (first_name + other_names + last_name)
-        $byName = [];
-        foreach ($students as $student) {
-            $nameToken = $this->normalizeDuplicateToken(implode(' ', array_filter([
-                $student->first_name,
-                $student->other_names,
-                $student->last_name,
-            ])));
-            if ($nameToken !== '' && strlen($nameToken) >= 4) {
-                $byName[$nameToken][$student->id] = $student;
-            }
-        }
-        foreach ($byName as $token => $membersMap) {
+        foreach ($byName as $membersMap) {
             if (count($membersMap) < 2) {
                 continue;
             }
@@ -534,47 +546,83 @@ class AcademicReportController extends Controller
                 continue;
             }
             $seenMemberSets[$setKey] = true;
-            $first = reset($membersMap);
+            foreach ($ids as $id) {
+                $duplicateStudentIds[$id] = true;
+            }
             $candidateGroups[] = [
                 'match_reason' => 'Same full name',
-                'match_value' => trim(implode(' ', array_filter([$first->first_name, $first->other_names, $first->last_name]))),
-                'members' => collect(array_values($membersMap)),
+                'match_value' => (string) reset($membersMap),
+                'member_ids' => $ids,
             ];
         }
+        unset($byName, $seenMemberSets);
 
-        $duplicateStudentGroups = collect($candidateGroups)->map(function ($group) use ($invoiceStats, $paymentStats) {
-            $members = $group['members']->map(function (Student $student) use ($invoiceStats, $paymentStats) {
-                $inv = $invoiceStats->get($student->id);
-                $pay = $paymentStats->get($student->id);
-                $invoiceCount = (int) ($inv->invoice_count ?? 0);
-                $totalInvoiced = (float) ($inv->total_invoiced ?? 0);
-                $totalBalance = (float) ($inv->total_balance ?? 0);
-                $paymentCount = (int) ($pay->payment_count ?? 0);
-                $totalPaid = (float) ($pay->total_paid ?? 0);
-                $advanceBalance = (float) ($pay->advance_balance ?? 0);
-                $hasFinancialRecords = $invoiceCount > 0 || $paymentCount > 0;
+        $duplicateStudentIdList = array_keys($duplicateStudentIds);
+
+        // Step 2: Hydrate ONLY the matched duplicate students and their financial aggregates
+        $duplicateStudentGroups = collect();
+        if (! empty($duplicateStudentIdList)) {
+            $matchedStudents = Student::select(['id', 'school_id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number', 'grade', 'class_name', 'status'])
+                ->with(['currentEnrollment:id,student_id,class_id,grade,class_name,status', 'currentEnrollment.class:id,grade,name'])
+                ->withCount('enrollments')
+                ->where('school_id', $school->id)
+                ->whereIn('id', $duplicateStudentIdList)
+                ->get()
+                ->keyBy('id');
+
+            $invoiceStats = Invoice::where('school_id', $school->id)
+                ->whereIn('student_id', $duplicateStudentIdList)
+                ->whereNotIn('status', ['cancelled', 'void', 'deleted'])
+                ->selectRaw('student_id, COUNT(*) as invoice_count, COALESCE(SUM(total_amount), 0) as total_invoiced, COALESCE(SUM(balance), 0) as total_balance')
+                ->groupBy('student_id')
+                ->get()
+                ->keyBy('student_id');
+
+            $paymentStats = Payment::where('school_id', $school->id)
+                ->whereIn('student_id', $duplicateStudentIdList)
+                ->where('status', 'completed')
+                ->selectRaw('student_id, COUNT(*) as payment_count, COALESCE(SUM(amount), 0) as total_paid, COALESCE(SUM(advance_balance), 0) as advance_balance')
+                ->groupBy('student_id')
+                ->get()
+                ->keyBy('student_id');
+
+            $duplicateStudentGroups = collect($candidateGroups)->map(function ($group) use ($matchedStudents, $invoiceStats, $paymentStats) {
+                $members = collect($group['member_ids'])
+                    ->map(fn ($id) => $matchedStudents->get($id))
+                    ->filter()
+                    ->map(function (Student $student) use ($invoiceStats, $paymentStats) {
+                        $inv = $invoiceStats->get($student->id);
+                        $pay = $paymentStats->get($student->id);
+                        $invoiceCount = (int) ($inv->invoice_count ?? 0);
+                        $totalInvoiced = (float) ($inv->total_invoiced ?? 0);
+                        $totalBalance = (float) ($inv->total_balance ?? 0);
+                        $paymentCount = (int) ($pay->payment_count ?? 0);
+                        $totalPaid = (float) ($pay->total_paid ?? 0);
+                        $advanceBalance = (float) ($pay->advance_balance ?? 0);
+                        $hasFinancialRecords = $invoiceCount > 0 || $paymentCount > 0;
+
+                        return [
+                            'student' => $student,
+                            'enrollments_count' => (int) ($student->enrollments_count ?? 0),
+                            'invoice_count' => $invoiceCount,
+                            'total_invoiced' => $totalInvoiced,
+                            'total_paid' => $totalPaid,
+                            'total_balance' => $totalBalance,
+                            'advance_balance' => $advanceBalance,
+                            'payment_count' => $paymentCount,
+                            'has_financial_records' => $hasFinancialRecords,
+                            'can_archive' => ! $hasFinancialRecords,
+                        ];
+                    })->values();
 
                 return [
-                    'student' => $student,
-                    'enrollments_count' => (int) ($student->enrollments_count ?? 0),
-                    'invoice_count' => $invoiceCount,
-                    'total_invoiced' => $totalInvoiced,
-                    'total_paid' => $totalPaid,
-                    'total_balance' => $totalBalance,
-                    'advance_balance' => $advanceBalance,
-                    'payment_count' => $paymentCount,
-                    'has_financial_records' => $hasFinancialRecords,
-                    'can_archive' => ! $hasFinancialRecords,
+                    'match_reason' => $group['match_reason'],
+                    'match_value' => $group['match_value'],
+                    'members' => $members,
+                    'any_invoiced' => $members->contains(fn ($m) => $m['invoice_count'] > 0),
                 ];
-            })->values();
-
-            return [
-                'match_reason' => $group['match_reason'],
-                'match_value' => $group['match_value'],
-                'members' => $members,
-                'any_invoiced' => $members->contains(fn ($m) => $m['invoice_count'] > 0),
-            ];
-        })->values();
+            })->filter(fn ($group) => $group['members']->count() > 1)->values();
+        }
 
         if ($search !== '') {
             $needle = mb_strtolower($search);
@@ -783,27 +831,32 @@ class AcademicReportController extends Controller
                     $this->normalizeDuplicateToken((string) $target->registration_number),
                 ]));
 
-                $hasSibling = Student::where('school_id', $school->id)
+                $hasSibling = false;
+                $otherRows = DB::table('students')
+                    ->where('school_id', $school->id)
                     ->where('status', '!=', 'archived')
                     ->where('id', '!=', $target->id)
-                    ->get(['id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number'])
-                    ->contains(function (Student $other) use ($targetNameToken, $targetIds) {
-                        $otherNameToken = $this->normalizeDuplicateToken(implode(' ', array_filter([
-                            $other->first_name,
-                            $other->other_names,
-                            $other->last_name,
-                        ])));
-                        if ($targetNameToken !== '' && $otherNameToken === $targetNameToken) {
-                            return true;
+                    ->select(['id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number'])
+                    ->cursor();
+
+                foreach ($otherRows as $other) {
+                    $otherNameToken = $this->normalizeDuplicateToken(implode(' ', array_filter([
+                        $other->first_name,
+                        $other->other_names,
+                        $other->last_name,
+                    ])));
+                    if ($targetNameToken !== '' && $otherNameToken === $targetNameToken) {
+                        $hasSibling = true;
+                        break;
+                    }
+                    foreach ([$other->admission_number, $other->registration_number] as $idVal) {
+                        $tok = $this->normalizeDuplicateToken((string) $idVal);
+                        if ($tok !== '' && in_array($tok, $targetIds, true)) {
+                            $hasSibling = true;
+                            break 2;
                         }
-                        foreach ([$other->admission_number, $other->registration_number] as $idVal) {
-                            $tok = $this->normalizeDuplicateToken((string) $idVal);
-                            if ($tok !== '' && in_array($tok, $targetIds, true)) {
-                                return true;
-                            }
-                        }
-                        return false;
-                    });
+                    }
+                }
 
                 if (! $hasSibling) {
                     throw ValidationException::withMessages([
