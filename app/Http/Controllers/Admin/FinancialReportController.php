@@ -7,12 +7,17 @@ use App\Exports\FeeCollectionsExport;
 use App\Exports\IncomeExpenditureExport;
 use App\Exports\OutstandingFeesExport;
 use App\Exports\ProjectProfitAndLossExport;
+use App\Exports\StudentInvoiceReconciliationExport;
 use App\Http\Controllers\Controller;
 use App\Models\Account;
+use App\Models\AuditLog;
 use App\Models\Budget;
 use App\Models\Department;
+use App\Models\Enrollment;
 use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\JournalEntry;
+use App\Models\LedgerEntry;
 use App\Models\Payment;
 use App\Models\Project;
 use App\Models\Student;
@@ -20,7 +25,9 @@ use App\Services\Finance\FinanceReportingService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
 
@@ -1083,14 +1090,418 @@ class FinancialReportController extends Controller
             abort(403);
         }
 
-        $academicYear = trim((string) $request->input('academic_year', date('Y')));
-        $term = trim((string) $request->input('term', 'Term 1'));
+        $cacheKey = $this->reconciliationCacheKey($school->id, (int) Auth::id());
+        $uploadError = null;
+
+        if ($request->isMethod('post') && $request->hasFile('spreadsheet')) {
+            $request->validate([
+                'spreadsheet' => ['required', 'file', 'max:10240', 'mimes:csv,txt,xlsx,xls'],
+            ]);
+
+            $feeMode = in_array($request->input('fee_mode'), ['direct', 'divide_by_3'], true)
+                ? (string) $request->input('fee_mode')
+                : 'direct';
+            $academicYear = trim((string) $request->input('academic_year', date('Y')));
+            $term = trim((string) $request->input('term', 'Term 1'));
+
+            try {
+                $file = $request->file('spreadsheet');
+                $sheetRows = $this->parseFeeRegisterFile($file->getRealPath(), strtolower((string) $file->getClientOriginalExtension()), $feeMode);
+                Cache::put($cacheKey, [
+                    'filename' => $file->getClientOriginalName(),
+                    'fee_mode' => $feeMode,
+                    'academic_year' => $academicYear,
+                    'term' => $term,
+                    'rows' => $sheetRows,
+                ], now()->addHours(4));
+
+                return redirect()->route('admin.reports.student-invoice-reconciliation', [
+                    'academic_year' => $academicYear,
+                    'term' => $term,
+                    'fee_mode' => $feeMode,
+                ])->with('status', 'Spreadsheet loaded (' . count($sheetRows) . ' rows). Your reconciliation stays active for 4 hours while you apply fixes.');
+            } catch (\Throwable $e) {
+                $uploadError = 'Could not parse the uploaded spreadsheet: ' . $e->getMessage();
+            }
+        }
+
+        $payload = $this->buildStudentInvoiceReconciliationData($request, $school, $cacheKey);
+        $payload['uploadError'] = $uploadError;
+
+        return view('admin.reports.student-invoice-reconciliation', $payload);
+    }
+
+    public function exportStudentInvoiceReconciliation(Request $request)
+    {
+        $school = Auth::user()?->school;
+        if (! $school) {
+            abort(403);
+        }
+
+        $cacheKey = $this->reconciliationCacheKey($school->id, (int) Auth::id());
+        $payload = $this->buildStudentInvoiceReconciliationData($request, $school, $cacheKey);
+        $mode = $request->input('mode') === 'reconciliation' && ! empty($payload['reconciliation'])
+            ? 'reconciliation'
+            : 'register';
+
+        if ($mode === 'reconciliation') {
+            $rows = $payload['reconciliation']['rows'];
+            $statusFilter = (string) $request->input('status_filter', 'all');
+            if ($statusFilter === 'variances') {
+                $rows = $rows->where('status', '!=', 'matched_exact')->values();
+            } elseif ($statusFilter !== 'all' && $statusFilter !== '') {
+                $rows = $rows->where('status', $statusFilter)->values();
+            }
+            $filename = 'fee-reconciliation-' . $payload['filters']['academic_year'] . '-' . preg_replace('/[^a-z0-9]+/i', '-', $payload['filters']['term']) . '-' . now()->format('Ymd') . '.xlsx';
+            return Excel::download(new StudentInvoiceReconciliationExport('reconciliation', $rows), $filename);
+        }
+
+        $filename = 'student-invoice-register-az-' . $payload['filters']['academic_year'] . '-' . preg_replace('/[^a-z0-9]+/i', '-', $payload['filters']['term']) . '-' . now()->format('Ymd') . '.xlsx';
+        return Excel::download(new StudentInvoiceReconciliationExport('register', $payload['registerRows']), $filename);
+    }
+
+    public function clearReconciliationSheet(Request $request)
+    {
+        $school = Auth::user()?->school;
+        if (! $school) {
+            abort(403);
+        }
+
+        Cache::forget($this->reconciliationCacheKey($school->id, (int) Auth::id()));
+
+        return redirect()->route('admin.reports.student-invoice-reconciliation', $request->only(['academic_year', 'term']))
+            ->with('status', 'Uploaded fee register cleared.');
+    }
+
+    public function reconcileUpdateStudent(Request $request, Student $student)
+    {
+        $user = Auth::user();
+        $school = $user?->school;
+        if (! $school || $student->school_id !== $school->id) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'first_name' => ['required', 'string', 'max:120'],
+            'other_names' => ['nullable', 'string', 'max:120'],
+            'last_name' => ['required', 'string', 'max:120'],
+            'admission_number' => ['nullable', 'string', 'max:60'],
+            'is_boarding' => ['required', 'boolean'],
+            'edit_reason' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        DB::transaction(function () use ($student, $school, $user, $validated, $request) {
+            $locked = Student::where('school_id', $school->id)->whereKey($student->id)->lockForUpdate()->firstOrFail();
+            $oldValues = $locked->only(['first_name', 'other_names', 'last_name', 'admission_number', 'is_boarding']);
+            $newValues = [
+                'first_name' => trim($validated['first_name']),
+                'other_names' => filled($validated['other_names'] ?? null) ? trim($validated['other_names']) : null,
+                'last_name' => trim($validated['last_name']),
+                'admission_number' => filled($validated['admission_number'] ?? null) ? trim($validated['admission_number']) : null,
+                'is_boarding' => (bool) $validated['is_boarding'],
+            ];
+
+            $locked->update($newValues);
+
+            $currentEnrollment = Enrollment::where('school_id', $school->id)
+                ->where('student_id', $locked->id)
+                ->where('status', 'active')
+                ->orderByDesc('id')
+                ->first();
+            if ($currentEnrollment) {
+                $currentEnrollment->update([
+                    'is_boarding' => $newValues['is_boarding'],
+                    'student_type' => $newValues['is_boarding'] ? 'boarding' : 'day',
+                ]);
+            }
+
+            AuditLog::create([
+                'school_id' => $school->id,
+                'user_id' => $user->id,
+                'action' => 'reconciliation_student_updated',
+                'module' => 'academic',
+                'model_type' => Student::class,
+                'model_id' => $locked->id,
+                'old_values' => $oldValues,
+                'new_values' => array_merge($newValues, ['reason' => $validated['edit_reason'] ?? 'Updated via Fee Register Reconciliation']),
+                'description' => 'Student profile updated from Fee Register Reconciliation report.',
+                'ip_address' => $request->ip(),
+                'user_agent' => substr((string) $request->userAgent(), 0, 255),
+            ]);
+        });
+
+        return redirect()->route('admin.reports.student-invoice-reconciliation', $request->only(['academic_year', 'term', 'fee_mode']))
+            ->with('status', 'Student profile updated and synced to Student Management.');
+    }
+
+    public function reconcileAdjustInvoice(Request $request, Invoice $invoice)
+    {
+        $user = Auth::user();
+        $school = $user?->school;
+        if (! $school || $invoice->school_id !== $school->id) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'target_amount' => ['required', 'numeric', 'min:0'],
+            'sync_residency' => ['nullable', 'in:boarding,day'],
+            'edit_reason' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $newTotal = round((float) $validated['target_amount'], 2);
+
+        try {
+            $invoiceNumber = DB::transaction(function () use ($invoice, $school, $user, $validated, $newTotal, $request) {
+                $lockedInvoice = Invoice::where('school_id', $school->id)->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+
+                if ($lockedInvoice->status === 'cancelled') {
+                    throw ValidationException::withMessages(['invoice' => 'Cancelled invoices cannot be edited.']);
+                }
+
+                $lockedInvoice->load(['items.allocations']);
+                $totalPaid = round((float) $lockedInvoice->allocations()->sum('amount'), 2);
+                if ($newTotal + 0.00001 < $totalPaid) {
+                    throw ValidationException::withMessages([
+                        'target_amount' => 'Target invoice amount ($' . number_format($newTotal, 2) . ') cannot be lower than the amount already paid ($' . number_format($totalPaid, 2) . ').',
+                    ]);
+                }
+
+                $oldTotal = round((float) $lockedInvoice->total_amount, 2);
+                $oldBalance = round((float) $lockedInvoice->balance, 2);
+                $oldStatus = (string) $lockedInvoice->status;
+                $delta = round($newTotal - $oldTotal, 2);
+
+                if (abs($delta) >= 0.005) {
+                    if ($delta > 0) {
+                        $lockedInvoice->items()->create([
+                            'fee_structure_id' => null,
+                            'vote_code' => null,
+                            'description' => 'Fee register reconciliation adjustment (+)',
+                            'category' => 'fees',
+                            'quantity' => 1,
+                            'unit_amount' => $delta,
+                            'line_total' => $delta,
+                        ]);
+                    } else {
+                        $remainingCut = round(abs($delta), 2);
+                        $items = $lockedInvoice->items->sortByDesc('line_total');
+                        foreach ($items as $item) {
+                            if ($remainingCut < 0.005) {
+                                break;
+                            }
+                            $itemPaid = round((float) $item->allocations->sum('amount'), 2);
+                            $itemTotal = round((float) $item->line_total, 2);
+                            $reducible = max(0.0, round($itemTotal - $itemPaid, 2));
+                            if ($reducible < 0.005) {
+                                continue;
+                            }
+                            $cut = min($remainingCut, $reducible);
+                            $updatedLineTotal = round($itemTotal - $cut, 2);
+                            $qty = max(1, (int) $item->quantity);
+                            $item->update([
+                                'unit_amount' => round($updatedLineTotal / $qty, 2),
+                                'line_total' => $updatedLineTotal,
+                            ]);
+                            $remainingCut = round($remainingCut - $cut, 2);
+                        }
+                    }
+
+                    $newBalance = max(0.0, round($newTotal - $totalPaid, 2));
+                    $newStatus = $newBalance <= 0.005 ? 'paid' : ($totalPaid > 0 ? 'partial' : 'unpaid');
+                    $lockedInvoice->update([
+                        'total_amount' => $newTotal,
+                        'balance' => $newBalance,
+                        'status' => $newStatus,
+                    ]);
+
+                    $entryDate = now()->toDateString();
+                    $absDelta = abs($delta);
+                    if ($delta > 0) {
+                        LedgerEntry::create([
+                            'school_id' => $lockedInvoice->school_id,
+                            'student_id' => $lockedInvoice->student_id,
+                            'invoice_id' => $lockedInvoice->id,
+                            'entry_date' => $entryDate,
+                            'account_code' => 'FEES_RECEIVABLE',
+                            'type' => 'debit',
+                            'amount' => $absDelta,
+                            'description' => 'Reconciliation invoice adjustment (increase) for ' . $lockedInvoice->number,
+                        ]);
+                        LedgerEntry::create([
+                            'school_id' => $lockedInvoice->school_id,
+                            'student_id' => $lockedInvoice->student_id,
+                            'invoice_id' => $lockedInvoice->id,
+                            'entry_date' => $entryDate,
+                            'account_code' => 'FEES_REVENUE',
+                            'type' => 'credit',
+                            'amount' => $absDelta,
+                            'description' => 'Reconciliation invoice adjustment (increase) for ' . $lockedInvoice->number,
+                        ]);
+                    } else {
+                        LedgerEntry::create([
+                            'school_id' => $lockedInvoice->school_id,
+                            'student_id' => $lockedInvoice->student_id,
+                            'invoice_id' => $lockedInvoice->id,
+                            'entry_date' => $entryDate,
+                            'account_code' => 'FEES_RECEIVABLE',
+                            'type' => 'credit',
+                            'amount' => $absDelta,
+                            'description' => 'Reconciliation invoice adjustment (decrease) for ' . $lockedInvoice->number,
+                        ]);
+                        LedgerEntry::create([
+                            'school_id' => $lockedInvoice->school_id,
+                            'student_id' => $lockedInvoice->student_id,
+                            'invoice_id' => $lockedInvoice->id,
+                            'entry_date' => $entryDate,
+                            'account_code' => 'FEES_REVENUE',
+                            'type' => 'debit',
+                            'amount' => $absDelta,
+                            'description' => 'Reconciliation invoice adjustment (decrease) for ' . $lockedInvoice->number,
+                        ]);
+                    }
+                }
+
+                // Optional residency sync
+                $residencySynced = null;
+                if (! empty($validated['sync_residency']) && $lockedInvoice->student_id) {
+                    $isBoarding = $validated['sync_residency'] === 'boarding';
+                    Student::where('school_id', $school->id)->whereKey($lockedInvoice->student_id)->update(['is_boarding' => $isBoarding]);
+                    Enrollment::where('school_id', $school->id)
+                        ->where('student_id', $lockedInvoice->student_id)
+                        ->where('status', 'active')
+                        ->update(['is_boarding' => $isBoarding, 'student_type' => $isBoarding ? 'boarding' : 'day']);
+                    $residencySynced = $validated['sync_residency'];
+                }
+
+                AuditLog::create([
+                    'school_id' => $school->id,
+                    'user_id' => $user->id,
+                    'action' => 'reconciliation_invoice_adjusted',
+                    'module' => 'accounting',
+                    'model_type' => Invoice::class,
+                    'model_id' => $lockedInvoice->id,
+                    'old_values' => [
+                        'total_amount' => $oldTotal,
+                        'balance' => $oldBalance,
+                        'status' => $oldStatus,
+                    ],
+                    'new_values' => [
+                        'total_amount' => $newTotal,
+                        'balance' => (float) $lockedInvoice->balance,
+                        'status' => $lockedInvoice->status,
+                        'delta' => $delta,
+                        'residency_synced' => $residencySynced,
+                        'reason' => $validated['edit_reason'] ?? 'Adjusted to match Fee Register spreadsheet',
+                    ],
+                    'description' => 'Invoice ' . $lockedInvoice->number . ' adjusted from $' . number_format($oldTotal, 2) . ' to $' . number_format($newTotal, 2) . ' via Fee Register Reconciliation.',
+                    'ip_address' => $request->ip(),
+                    'user_agent' => substr((string) $request->userAgent(), 0, 255),
+                ]);
+
+                return $lockedInvoice->number;
+            });
+        } catch (ValidationException $e) {
+            return redirect()->route('admin.reports.student-invoice-reconciliation', $request->only(['academic_year', 'term', 'fee_mode']))
+                ->with('error', collect($e->errors())->flatten()->first() ?? 'Could not adjust invoice.');
+        }
+
+        return redirect()->route('admin.reports.student-invoice-reconciliation', $request->only(['academic_year', 'term', 'fee_mode']))
+            ->with('status', "Invoice {$invoiceNumber} updated to $" . number_format($newTotal, 2) . ' and logged to Audit Log.');
+    }
+
+    public function reconcileCancelInvoice(Request $request, Invoice $invoice)
+    {
+        $user = Auth::user();
+        $school = $user?->school;
+        if (! $school || $invoice->school_id !== $school->id) {
+            abort(403);
+        }
+
+        try {
+            $invoiceNumber = DB::transaction(function () use ($invoice, $school, $user, $request) {
+                $locked = Invoice::where('school_id', $school->id)->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+
+                if ($locked->status === 'cancelled') {
+                    throw ValidationException::withMessages(['invoice' => 'Invoice is already cancelled.']);
+                }
+
+                $totalPaid = round((float) $locked->allocations()->sum('amount'), 2);
+                if ($totalPaid > 0.005) {
+                    throw ValidationException::withMessages([
+                        'invoice' => 'Invoice ' . $locked->number . ' has $' . number_format($totalPaid, 2) . ' in allocated payments and cannot be cancelled inline. Review its Finance tab first.',
+                    ]);
+                }
+
+                $oldValues = $locked->only(['status', 'total_amount', 'balance']);
+                $cancelAmount = round((float) $locked->balance, 2);
+
+                $locked->update(['status' => 'cancelled', 'balance' => 0]);
+
+                if ($cancelAmount > 0.005) {
+                    $entryDate = now()->toDateString();
+                    LedgerEntry::create([
+                        'school_id' => $locked->school_id,
+                        'student_id' => $locked->student_id,
+                        'invoice_id' => $locked->id,
+                        'entry_date' => $entryDate,
+                        'account_code' => 'FEES_RECEIVABLE',
+                        'type' => 'credit',
+                        'amount' => $cancelAmount,
+                        'description' => 'Reconciliation invoice cancellation for ' . $locked->number,
+                    ]);
+                    LedgerEntry::create([
+                        'school_id' => $locked->school_id,
+                        'student_id' => $locked->student_id,
+                        'invoice_id' => $locked->id,
+                        'entry_date' => $entryDate,
+                        'account_code' => 'FEES_REVENUE',
+                        'type' => 'debit',
+                        'amount' => $cancelAmount,
+                        'description' => 'Reconciliation invoice cancellation for ' . $locked->number,
+                    ]);
+                }
+
+                AuditLog::create([
+                    'school_id' => $school->id,
+                    'user_id' => $user->id,
+                    'action' => 'reconciliation_invoice_cancelled',
+                    'module' => 'accounting',
+                    'model_type' => Invoice::class,
+                    'model_id' => $locked->id,
+                    'old_values' => $oldValues,
+                    'new_values' => ['status' => 'cancelled', 'balance' => 0, 'reason' => trim((string) $request->input('edit_reason', 'Cancelled duplicate/extra unpaid invoice via Fee Register Reconciliation'))],
+                    'description' => 'Unpaid invoice ' . $locked->number . ' cancelled via Fee Register Reconciliation.',
+                    'ip_address' => $request->ip(),
+                    'user_agent' => substr((string) $request->userAgent(), 0, 255),
+                ]);
+
+                return $locked->number;
+            });
+        } catch (ValidationException $e) {
+            return redirect()->route('admin.reports.student-invoice-reconciliation', $request->only(['academic_year', 'term', 'fee_mode']))
+                ->with('error', collect($e->errors())->flatten()->first() ?? 'Could not cancel invoice.');
+        }
+
+        return redirect()->route('admin.reports.student-invoice-reconciliation', $request->only(['academic_year', 'term', 'fee_mode']))
+            ->with('status', "Unpaid invoice {$invoiceNumber} cancelled and logged to Audit Log.");
+    }
+
+    private function reconciliationCacheKey(int $schoolId, int $userId): string
+    {
+        return "fee_register_recon:{$schoolId}:{$userId}";
+    }
+
+    private function buildStudentInvoiceReconciliationData(Request $request, $school, string $cacheKey): array
+    {
+        $cachedSheet = Cache::get($cacheKey);
+        $academicYear = trim((string) $request->input('academic_year', $cachedSheet['academic_year'] ?? date('Y')));
+        $term = trim((string) $request->input('term', $cachedSheet['term'] ?? 'Term 1'));
         $residency = trim((string) $request->input('residency', ''));
         $onlyMultiple = $request->boolean('only_multiple');
         $search = trim((string) $request->input('search', ''));
         $feeMode = in_array($request->input('fee_mode'), ['direct', 'divide_by_3'], true)
             ? (string) $request->input('fee_mode')
-            : 'direct';
+            : ($cachedSheet['fee_mode'] ?? 'direct');
 
         $availableYears = DB::table('invoices')
             ->where('school_id', $school->id)
@@ -1221,19 +1632,12 @@ class FinancialReportController extends Controller
             'total_balance' => $registerRows->sum('total_balance'),
         ];
 
-        // 2. Mode 2: Optional Spreadsheet Upload & Reconciliation (in-memory, zero DB writes)
+        // 2. Mode 2: Cached Spreadsheet Reconciliation (re-evaluated live against ERP on every load)
         $reconciliation = null;
-        $uploadError = null;
-        if ($request->isMethod('post') && $request->hasFile('spreadsheet')) {
-            $request->validate([
-                'spreadsheet' => ['required', 'file', 'max:10240', 'mimes:csv,txt,xlsx,xls'],
-            ]);
+        if (! empty($cachedSheet['rows'])) {
+            $sheetRows = $cachedSheet['rows'];
 
-            try {
-                $file = $request->file('spreadsheet');
-                $sheetRows = $this->parseFeeRegisterFile($file->getRealPath(), strtolower((string) $file->getClientOriginalExtension()), $feeMode);
-
-                // Build lookup indices on ERP invoiced students
+            // Build lookup indices on ERP invoiced students
                 $byNumber = [];
                 $byFullName = [];
                 $byShortName = [];
@@ -1438,8 +1842,8 @@ class FinancialReportController extends Controller
                 $sheetTotal = round((float) $reconCollection->sum('sheet_expected'), 2);
 
                 $reconciliation = [
-                    'filename' => $file->getClientOriginalName(),
-                    'fee_mode' => $feeMode,
+                    'filename' => $cachedSheet['filename'] ?? 'Uploaded Fee Register',
+                    'fee_mode' => $cachedSheet['fee_mode'] ?? $feeMode,
                     'rows' => $reconCollection,
                     'summary' => [
                         'erp_total' => $erpTotal,
@@ -1456,18 +1860,14 @@ class FinancialReportController extends Controller
                         'sheet_only_variance' => round((float) $reconCollection->where('status', 'sheet_only')->sum('variance'), 2),
                     ],
                 ];
-            } catch (\Throwable $e) {
-                $uploadError = 'Could not parse the uploaded spreadsheet: ' . $e->getMessage();
-            }
         }
 
-        return view('admin.reports.student-invoice-reconciliation', [
+        return [
             'school' => $school,
             'availableYears' => $availableYears,
             'registerRows' => $registerRows,
             'registerSummary' => $registerSummary,
             'reconciliation' => $reconciliation,
-            'uploadError' => $uploadError,
             'filters' => [
                 'academic_year' => $academicYear,
                 'term' => $term,
@@ -1476,7 +1876,7 @@ class FinancialReportController extends Controller
                 'search' => $search,
                 'fee_mode' => $feeMode,
             ],
-        ]);
+        ];
     }
 
     private function parseFeeRegisterFile(string $path, string $extension, string $feeMode): array

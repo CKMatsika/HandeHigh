@@ -386,6 +386,17 @@ Route::middleware(['auth'])->group(function () {
             Route::get('reports/outstanding-fees', [FinancialReportController::class, 'outstandingFees'])->name('reports.outstanding-fees');
             Route::get('reports/outstanding-fees/export', [FinancialReportController::class, 'exportOutstandingFees'])->name('reports.outstanding-fees.export');
             Route::match(['get', 'post'], 'reports/student-invoice-reconciliation', [FinancialReportController::class, 'studentInvoiceReconciliation'])->name('reports.student-invoice-reconciliation');
+            Route::get('reports/student-invoice-reconciliation/export', [FinancialReportController::class, 'exportStudentInvoiceReconciliation'])->name('reports.student-invoice-reconciliation.export');
+            Route::post('reports/student-invoice-reconciliation/clear-sheet', [FinancialReportController::class, 'clearReconciliationSheet'])->name('reports.student-invoice-reconciliation.clear-sheet');
+            Route::post('reports/student-invoice-reconciliation/fix-student/{student}', [FinancialReportController::class, 'reconcileUpdateStudent'])
+                ->name('reports.student-invoice-reconciliation.fix-student')
+                ->middleware('can:update,student');
+            Route::post('reports/student-invoice-reconciliation/adjust-invoice/{invoice}', [FinancialReportController::class, 'reconcileAdjustInvoice'])
+                ->name('reports.student-invoice-reconciliation.adjust-invoice')
+                ->middleware('can:update,invoice');
+            Route::post('reports/student-invoice-reconciliation/cancel-invoice/{invoice}', [FinancialReportController::class, 'reconcileCancelInvoice'])
+                ->name('reports.student-invoice-reconciliation.cancel-invoice')
+                ->middleware('can:update,invoice');
             Route::get('reports/collection-summary', [FinancialReportController::class, 'collectionSummary'])->name('reports.collection-summary');
             Route::get('reports/income-expenditure', [FinancialReportController::class, 'incomeExpenditure'])->name('reports.income-expenditure');
             Route::get('reports/income-expenditure/export', [FinancialReportController::class, 'exportIncomeExpenditure'])->name('reports.income-expenditure.export');

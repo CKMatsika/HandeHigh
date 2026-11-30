@@ -1,14 +1,21 @@
 @extends('layouts.app')
 
 @section('content')
+@php
+    $canEditInvoices = auth()->user()?->hasRole('super-admin') || auth()->user()?->can('invoices.edit');
+    $canEditStudents = auth()->user()?->hasRole('super-admin') || auth()->user()?->can('students.edit');
+@endphp
 <div class="mx-auto max-w-7xl space-y-6">
     <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
             <p class="text-xs uppercase tracking-wider text-slate-400">REPORTS / FINANCE INTELLIGENCE</p>
             <h1 class="mt-1 text-2xl font-semibold text-slate-50">Student Invoice Register &amp; Fee Reconciliation</h1>
-            <p class="mt-1 text-sm text-slate-400">View every invoiced student alphabetically (A–Z) with invoice counts, or upload your school Fee Register spreadsheet (CSV/Excel) to pinpoint why ERP fees raised differ from the spreadsheet.</p>
+            <p class="mt-1 text-sm text-slate-400">View every invoiced student alphabetically (A–Z) with invoice counts, export to Excel (.xlsx), or upload your school Fee Register spreadsheet to compare and fix variances side by side with full backend audit logging.</p>
         </div>
         <div class="flex flex-wrap gap-2 print:hidden">
+            <a href="{{ route('admin.reports.student-invoice-reconciliation.export', array_merge(['mode' => 'register'], $filters)) }}" class="rounded-xl border border-emerald-700 bg-emerald-950/50 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/60 transition">
+                Export A–Z Register (.xlsx)
+            </a>
             <button type="button" onclick="window.print()" class="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 transition">
                 Print / Save PDF
             </button>
@@ -71,8 +78,8 @@
             @csrf
             <input type="hidden" name="academic_year" value="{{ $filters['academic_year'] }}">
             <input type="hidden" name="term" value="{{ $filters['term'] }}">
-            <div class="text-xs font-semibold uppercase tracking-wider text-sky-300">2. Upload Fee Register Spreadsheet &amp; Reconcile (Read-Only)</div>
-            <p class="text-[11px] text-slate-400">Upload your Term 1 (or Annual) Fee Schedule <code>.csv</code> / <code>.xlsx</code>. Compares against ERP invoices for <strong>{{ $filters['academic_year'] }} · {{ $filters['term'] }}</strong> without modifying any live data.</p>
+            <div class="text-xs font-semibold uppercase tracking-wider text-sky-300">2. Upload Fee Register Spreadsheet &amp; Reconcile</div>
+            <p class="text-[11px] text-slate-400">Upload your Term 1 (or Annual) Fee Schedule <code>.csv</code> / <code>.xlsx</code>. Your uploaded sheet stays active for 4 hours so every inline fix refreshes the variance live without re-uploading.</p>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                     <label class="mb-1 block text-[11px] text-slate-400">Fee Register File (.csv, .xlsx)</label>
@@ -93,7 +100,7 @@
         </form>
     </div>
 
-    <!-- Mode 2 Output: Reconciliation Results (when spreadsheet uploaded) -->
+    <!-- Mode 2 Output: Reconciliation Results (when spreadsheet uploaded/cached) -->
     @if($reconciliation)
         @php($rs = $reconciliation['summary'])
         <section class="space-y-4">
@@ -101,11 +108,20 @@
                 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div>
                         <h2 class="text-base font-semibold text-sky-300">Reconciliation Bridge — {{ $reconciliation['filename'] }}</h2>
-                        <p class="text-xs text-slate-400">ERP ({{ $filters['academic_year'] }} · {{ $filters['term'] }}) vs Uploaded Fee Register</p>
+                        <p class="text-xs text-slate-400">ERP ({{ $filters['academic_year'] }} · {{ $filters['term'] }}) vs Uploaded Fee Register · Every inline fix is logged in AuditLog</p>
                     </div>
-                    <button type="button" id="downloadReconCsv" class="rounded-xl border border-emerald-700 bg-emerald-950/50 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/60 print:hidden">
-                        Download Reconciliation CSV
-                    </button>
+                    <div class="flex flex-wrap items-center gap-2 print:hidden">
+                        <a href="{{ route('admin.reports.student-invoice-reconciliation.export', array_merge(['mode' => 'reconciliation', 'status_filter' => 'variances'], $filters)) }}" class="rounded-xl border border-amber-700 bg-amber-950/50 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900/60">
+                            Export Variances (.xlsx)
+                        </a>
+                        <a href="{{ route('admin.reports.student-invoice-reconciliation.export', array_merge(['mode' => 'reconciliation', 'status_filter' => 'all'], $filters)) }}" class="rounded-xl border border-emerald-700 bg-emerald-950/50 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/60">
+                            Export Full Report (.xlsx)
+                        </a>
+                        <form method="POST" action="{{ route('admin.reports.student-invoice-reconciliation.clear-sheet', $filters) }}">
+                            @csrf
+                            <button type="submit" class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">Clear Sheet</button>
+                        </form>
+                    </div>
                 </div>
 
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -138,7 +154,7 @@
                 </div>
             </div>
 
-            <!-- Interactive Filter Pills + A-Z Reconciliation Table -->
+            <!-- Interactive Filter Pills + A-Z Reconciliation Table with Inline Fix Actions -->
             <div class="rounded-2xl border border-slate-800 bg-slate-900/80 overflow-hidden">
                 <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 print:hidden">
                     <div class="flex flex-wrap gap-1.5" id="reconFilterTabs">
@@ -158,26 +174,29 @@
                         <thead>
                             <tr class="border-b border-slate-800 bg-slate-950/60 text-left text-slate-400">
                                 <th class="px-3 py-2.5 font-medium">Student (A–Z)</th>
-                                <th class="px-3 py-2.5 font-medium">Student #</th>
                                 <th class="px-3 py-2.5 font-medium">Category (ERP / Sheet)</th>
-                                <th class="px-3 py-2.5 text-center font-medium">ERP Inv #</th>
+                                <th class="px-3 py-2.5 text-center font-medium">Inv #</th>
                                 <th class="px-3 py-2.5 text-right font-medium">ERP Invoiced</th>
                                 <th class="px-3 py-2.5 text-right font-medium">Sheet Expected</th>
                                 <th class="px-3 py-2.5 text-right font-medium">Variance</th>
-                                <th class="px-3 py-2.5 font-medium">Diagnosis / Where to Correct</th>
-                                <th class="px-3 py-2.5 text-right font-medium print:hidden">Open</th>
+                                <th class="px-3 py-2.5 font-medium">Diagnosis</th>
+                                <th class="px-3 py-2.5 text-right font-medium print:hidden">Side-by-Side Fix Actions</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-800/70">
                             @foreach($reconciliation['rows'] as $row)
+                                @php
+                                    $primaryInvoice = count($row['invoices']) === 1 ? $row['invoices'][0] : null;
+                                    $unpaidInvoice = collect($row['invoices'])->first(fn ($inv) => abs((float) $inv['total_amount'] - (float) $inv['balance']) < 0.01);
+                                @endphp
                                 <tr class="recon-row hover:bg-slate-800/40" data-status="{{ $row['status'] }}" data-search="{{ mb_strtolower($row['display_name'] . ' ' . $row['student_number'] . ' ' . $row['diagnosis']) }}">
                                     <td class="px-3 py-2 font-medium text-slate-100">
                                         {{ $row['display_name'] }}
-                                        @if($row['student_id'])
-                                            <span class="block text-[10px] text-slate-500">ERP ID #{{ $row['student_id'] }}</span>
-                                        @endif
+                                        <span class="block text-[10px] text-slate-500">
+                                            @if($row['student_id'])ERP ID #{{ $row['student_id'] }}@endif
+                                            @if($row['student_number']) · {{ $row['student_number'] }}@endif
+                                        </span>
                                     </td>
-                                    <td class="px-3 py-2 font-mono text-slate-400">{{ $row['student_number'] ?: '—' }}</td>
                                     <td class="px-3 py-2 text-slate-300">{{ $row['erp_category'] }} / {{ $row['sheet_category'] }}</td>
                                     <td class="px-3 py-2 text-center">
                                         <span class="inline-flex rounded-full px-2 py-0.5 font-semibold {{ $row['invoice_count'] > 1 ? 'bg-rose-500/20 text-rose-300' : ($row['invoice_count'] === 1 ? 'bg-slate-800 text-slate-200' : 'bg-slate-900 text-slate-500') }}">
@@ -189,13 +208,48 @@
                                     <td class="px-3 py-2 text-right font-mono font-semibold {{ abs($row['variance']) < 0.01 ? 'text-emerald-400' : ($row['variance'] > 0 ? 'text-amber-300' : 'text-rose-300') }}">
                                         {{ $row['variance'] >= 0 ? '+' : '-' }}${{ number_format(abs($row['variance']), 2) }}
                                     </td>
-                                    <td class="px-3 py-2 text-[11px] text-slate-300">{{ $row['diagnosis'] }}</td>
+                                    <td class="px-3 py-2 text-[11px] text-slate-300 max-w-xs">{{ $row['diagnosis'] }}</td>
                                     <td class="px-3 py-2 text-right print:hidden">
-                                        @if($row['student_id'])
-                                            <a href="{{ route('admin.students.show', ['student' => $row['student_id'], 'tab' => 'finance']) }}" target="_blank" class="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] text-indigo-300 hover:bg-slate-700">Finance</a>
-                                        @else
-                                            <span class="text-[10px] text-slate-500">—</span>
-                                        @endif
+                                        <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                            @if($canEditInvoices && $primaryInvoice && abs($row['variance']) >= 0.01 && $row['sheet_expected'] > 0)
+                                                <button type="button"
+                                                    class="open-adjust-modal rounded-full border border-amber-500/60 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30"
+                                                    data-action="{{ route('admin.reports.student-invoice-reconciliation.adjust-invoice', array_merge(['invoice' => $primaryInvoice['id']], $filters)) }}"
+                                                    data-student="{{ $row['display_name'] }}"
+                                                    data-invoice="{{ $primaryInvoice['number'] }}"
+                                                    data-current="{{ number_format($row['erp_invoiced'], 2, '.', '') }}"
+                                                    data-target="{{ number_format($row['sheet_expected'], 2, '.', '') }}"
+                                                    data-sheet-cat="{{ strtoupper(trim($row['sheet_category'])) }}">
+                                                    Fix Amount
+                                                </button>
+                                            @endif
+                                            @if($canEditInvoices && $unpaidInvoice && in_array($row['status'], ['duplicate_in_erp', 'erp_only'], true))
+                                                <form method="POST" action="{{ route('admin.reports.student-invoice-reconciliation.cancel-invoice', array_merge(['invoice' => $unpaidInvoice['id']], $filters)) }}"
+                                                    onsubmit="return confirm('Cancel unpaid invoice {{ $unpaidInvoice['number'] }} (${{ number_format($unpaidInvoice['total_amount'], 2) }}) for {{ addslashes($row['display_name']) }}? This reverses the ledger entry and logs to AuditLog.');">
+                                                    @csrf
+                                                    <button type="submit" class="rounded-full border border-rose-500/60 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/30">
+                                                        Cancel Unpaid
+                                                    </button>
+                                                </form>
+                                            @endif
+                                            @if($canEditStudents && $row['student_id'])
+                                                <button type="button"
+                                                    class="open-student-modal rounded-full border border-indigo-500/60 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/30"
+                                                    data-action="{{ route('admin.reports.student-invoice-reconciliation.fix-student', array_merge(['student' => $row['student_id']], $filters)) }}"
+                                                    data-surname="{{ $row['surname'] }}"
+                                                    data-given="{{ $row['given_names'] }}"
+                                                    data-number="{{ $row['student_number'] }}"
+                                                    data-boarding="{{ $row['erp_category'] === 'BOARDER' ? '1' : '0' }}">
+                                                    Fix Student
+                                                </button>
+                                            @endif
+                                            @if($row['status'] === 'sheet_only' && $row['student_id'])
+                                                <a href="{{ route('admin.invoices.create', ['student_id' => $row['student_id']]) }}" target="_blank" class="rounded-full bg-emerald-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-600">Create Invoice</a>
+                                            @endif
+                                            @if($row['student_id'])
+                                                <a href="{{ route('admin.students.show', ['student' => $row['student_id'], 'tab' => 'finance']) }}" target="_blank" class="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700">Finance</a>
+                                            @endif
+                                        </div>
                                     </td>
                                 </tr>
                             @endforeach
@@ -302,8 +356,93 @@
     </section>
 </div>
 
-@if($reconciliation)
+<!-- Modal 1: Inline Invoice Amount Adjustment (Audited) -->
+<div id="adjustInvoiceModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4">
+    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <h3 class="text-base font-semibold text-slate-100">Edit Invoice Amount (Audited)</h3>
+        <p id="adjustModalSubtitle" class="mt-1 text-xs text-slate-400"></p>
+        <form id="adjustInvoiceForm" method="POST" class="mt-4 space-y-3">
+            @csrf
+            <div>
+                <label class="mb-1 block text-xs text-slate-300">New Invoice Total ($)</label>
+                <input type="number" step="0.01" min="0" name="target_amount" id="adjustTargetAmount" required
+                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">
+            </div>
+            <div>
+                <label class="mb-1 block text-xs text-slate-300">Also Sync Student Residency (Optional)</label>
+                <select name="sync_residency" id="adjustSyncResidency" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100">
+                    <option value="">Leave residency unchanged</option>
+                    <option value="boarding">Set Student &amp; Active Enrollment to Boarder</option>
+                    <option value="day">Set Student &amp; Active Enrollment to Day Scholar</option>
+                </select>
+            </div>
+            <div>
+                <label class="mb-1 block text-xs text-slate-300">Audit Reason</label>
+                <input type="text" name="edit_reason" value="Adjusted to match school Fee Register spreadsheet" required
+                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeReconModals()" class="rounded-xl border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800">Cancel</button>
+                <button type="submit" class="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500">Save Invoice Edit</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal 2: Inline Student Details Fix (Audited) -->
+<div id="fixStudentModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4">
+    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <h3 class="text-base font-semibold text-slate-100">Fix Student Details in Student Management</h3>
+        <p class="mt-1 text-xs text-slate-400">Updates name, admission #, and residency directly in Student Management &amp; logs to AuditLog.</p>
+        <form id="fixStudentForm" method="POST" class="mt-4 space-y-3">
+            @csrf
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="mb-1 block text-xs text-slate-300">First Name</label>
+                    <input type="text" name="first_name" id="fixFirstName" required class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs text-slate-300">Surname</label>
+                    <input type="text" name="last_name" id="fixLastName" required class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="mb-1 block text-xs text-slate-300">Other Names</label>
+                    <input type="text" name="other_names" id="fixOtherNames" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs text-slate-300">Admission #</label>
+                    <input type="text" name="admission_number" id="fixAdmissionNumber" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
+                </div>
+            </div>
+            <div>
+                <label class="mb-1 block text-xs text-slate-300">Residency</label>
+                <select name="is_boarding" id="fixIsBoarding" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
+                    <option value="0">Day Scholar</option>
+                    <option value="1">Boarder</option>
+                </select>
+            </div>
+            <div>
+                <label class="mb-1 block text-xs text-slate-300">Audit Reason</label>
+                <input type="text" name="edit_reason" value="Updated student details during Fee Register reconciliation" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeReconModals()" class="rounded-xl border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800">Cancel</button>
+                <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500">Save Student Details</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
+function closeReconModals() {
+    document.getElementById('adjustInvoiceModal')?.classList.add('hidden');
+    document.getElementById('adjustInvoiceModal')?.classList.remove('flex');
+    document.getElementById('fixStudentModal')?.classList.add('hidden');
+    document.getElementById('fixStudentModal')?.classList.remove('flex');
+}
+
 (() => {
     const rows = [...document.querySelectorAll('.recon-row')];
     const tabs = [...document.querySelectorAll('.recon-tab')];
@@ -335,29 +474,31 @@
     }));
 
     searchInput?.addEventListener('input', applyFilter);
-    applyFilter();
+    if (rows.length) applyFilter();
 
-    document.getElementById('downloadReconCsv')?.addEventListener('click', () => {
-        const lines = [['Status', 'Student (A-Z)', 'Student #', 'ERP / Sheet Category', 'ERP Invoice Count', 'ERP Invoiced', 'Sheet Expected', 'Variance', 'Diagnosis']];
-        rows.forEach(tr => {
-            if (tr.style.display === 'none') return;
-            const cells = [...tr.querySelectorAll('td')];
-            const clean = el => '"' + (el?.innerText || '').replace(/\s+/g, ' ').trim().replace(/"/g, '""') + '"';
-            lines.push([
-                '"' + tr.dataset.status + '"',
-                clean(cells[0]), clean(cells[1]), clean(cells[2]), clean(cells[3]),
-                clean(cells[4]), clean(cells[5]), clean(cells[6]), clean(cells[7]),
-            ].join(','));
-        });
-        const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'fee-register-reconciliation-{{ $filters["academic_year"] }}-{{ preg_replace("/[^a-z0-9]+/i", "-", $filters["term"]) }}.csv';
-        a.click();
-        URL.revokeObjectURL(url);
-    });
+    document.querySelectorAll('.open-adjust-modal').forEach(btn => btn.addEventListener('click', () => {
+        const modal = document.getElementById('adjustInvoiceModal');
+        document.getElementById('adjustInvoiceForm').action = btn.dataset.action;
+        document.getElementById('adjustModalSubtitle').textContent = `${btn.dataset.student} · ${btn.dataset.invoice} (Currently $${btn.dataset.current} → Sheet $${btn.dataset.target})`;
+        document.getElementById('adjustTargetAmount').value = btn.dataset.target;
+        const cat = btn.dataset.sheetCat || '';
+        document.getElementById('adjustSyncResidency').value = cat.includes('BOARD') ? 'boarding' : (cat === 'DAY' || cat === 'D' ? 'day' : '');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }));
+
+    document.querySelectorAll('.open-student-modal').forEach(btn => btn.addEventListener('click', () => {
+        const modal = document.getElementById('fixStudentModal');
+        document.getElementById('fixStudentForm').action = btn.dataset.action;
+        const givenParts = (btn.dataset.given || '').trim().split(/\s+/);
+        document.getElementById('fixFirstName').value = givenParts[0] || '';
+        document.getElementById('fixOtherNames').value = givenParts.slice(1).join(' ');
+        document.getElementById('fixLastName').value = btn.dataset.surname || '';
+        document.getElementById('fixAdmissionNumber').value = btn.dataset.number || '';
+        document.getElementById('fixIsBoarding').value = btn.dataset.boarding || '0';
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }));
 })();
 </script>
-@endif
 @endsection
