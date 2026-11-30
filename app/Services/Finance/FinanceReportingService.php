@@ -17,6 +17,7 @@ use App\Models\Student;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class FinanceReportingService
 {
@@ -37,52 +38,70 @@ class FinanceReportingService
         $startDate = !empty($filters['start_date']) ? Carbon::parse($filters['start_date'])->startOfDay() : null;
         $endDate = !empty($filters['end_date']) ? Carbon::parse($filters['end_date'])->endOfDay() : null;
 
-        $query = Invoice::where('school_id', $school->id)
-            ->where('balance', '>=', $minBalance)
-            ->with(['student', 'guardian', 'items.feeStructure']);
+        $query = DB::table('invoices')
+            ->leftJoin('students', 'students.id', '=', 'invoices.student_id')
+            ->leftJoin('guardians', 'guardians.id', '=', 'invoices.guardian_id')
+            ->where('invoices.school_id', $school->id)
+            ->where('invoices.balance', '>=', $minBalance)
+            ->select([
+                'invoices.id',
+                'invoices.number',
+                'invoices.student_id',
+                'invoices.academic_year',
+                'invoices.term',
+                'invoices.type',
+                'invoices.issued_at',
+                'invoices.due_date',
+                'invoices.total_amount',
+                'invoices.balance',
+                'students.first_name as student_first_name',
+                'students.last_name as student_last_name',
+                'students.admission_number as student_admission_number',
+                'students.grade as student_grade',
+                'students.class_name as student_class_name',
+                'guardians.first_name as guardian_first_name',
+                'guardians.last_name as guardian_last_name',
+            ]);
 
         if ($academicYear) {
-            $query->where('academic_year', $academicYear);
+            $query->where('invoices.academic_year', $academicYear);
         }
 
         if ($term) {
-            $query->where('term', $term);
+            $query->where('invoices.term', $term);
         }
 
         if ($studentId) {
-            $query->where('student_id', $studentId);
+            $query->where('invoices.student_id', $studentId);
         }
 
         if ($startDate && $endDate) {
-            $query->whereBetween('issued_at', [$startDate, $endDate]);
+            $query->whereBetween('invoices.issued_at', [$startDate, $endDate]);
         } elseif ($startDate) {
-            $query->where('issued_at', '>=', $startDate);
+            $query->where('invoices.issued_at', '>=', $startDate);
         } elseif ($endDate) {
-            $query->where('issued_at', '<=', $endDate);
+            $query->where('invoices.issued_at', '<=', $endDate);
         }
 
         if ($form) {
-            $query->whereHas('student', function ($q) use ($form) {
-                $q->where('grade', $form);
-            });
+            $query->where('students.grade', $form);
         }
 
         if ($className) {
-            $query->whereHas('student', function ($q) use ($className) {
-                $q->where('class_name', $className);
-            });
+            $query->where('students.class_name', $className);
         }
 
         if ($feeType) {
             $query->where(function ($q) use ($feeType) {
-                $q->where('type', $feeType)
-                    ->orWhereHas('items', function ($itemQ) use ($feeType) {
-                        $itemQ->where('category', $feeType);
+                $q->where('invoices.type', $feeType)
+                    ->orWhereExists(function ($itemQ) use ($feeType) {
+                        $itemQ->selectRaw('1')
+                            ->from('invoice_items')
+                            ->whereColumn('invoice_items.invoice_id', 'invoices.id')
+                            ->where('invoice_items.category', $feeType);
                     });
             });
         }
-
-        $invoices = $query->orderBy('due_date', 'asc')->get();
 
         $rows = collect();
         $totalInvoiced = 0.0;
@@ -108,15 +127,28 @@ class FinanceReportingService
             '120_plus' => 0,
         ];
 
-        // Fetch credit notes per invoice/student for adjustment calculation
-        $creditNotes = CreditNote::where('school_id', $school->id)
+        // Pre-aggregate credit notes and posted scholarship applications per invoice in two lightweight SQL queries
+        $creditNoteTotals = DB::table('credit_notes')
+            ->where('school_id', $school->id)
             ->whereIn('status', ['applied', 'issued'])
-            ->get()
-            ->groupBy('invoice_id');
+            ->whereNotNull('invoice_id')
+            ->groupBy('invoice_id')
+            ->pluck(DB::raw('COALESCE(SUM(applied_amount), 0)'), 'invoice_id');
 
-        foreach ($invoices as $invoice) {
-            $dueDate = $invoice->due_date ? Carbon::parse($invoice->due_date)->startOfDay() : ($invoice->issued_at ? Carbon::parse($invoice->issued_at)->startOfDay() : $asOf->copy()->startOfDay());
-            
+        $scholarshipTotals = Schema::hasTable('scholarship_applications')
+            ? DB::table('scholarship_applications')
+                ->where('school_id', $school->id)
+                ->where('status', 'posted')
+                ->whereNotNull('invoice_id')
+                ->groupBy('invoice_id')
+                ->pluck(DB::raw('COALESCE(SUM(amount), 0)'), 'invoice_id')
+            : collect();
+
+        foreach ($query->orderBy('invoices.due_date', 'asc')->cursor() as $invoice) {
+            $issuedCarbon = $invoice->issued_at ? Carbon::parse($invoice->issued_at) : null;
+            $dueCarbon = $invoice->due_date ? Carbon::parse($invoice->due_date) : null;
+            $dueDate = $dueCarbon ? $dueCarbon->copy()->startOfDay() : ($issuedCarbon ? $issuedCarbon->copy()->startOfDay() : $asOf->copy()->startOfDay());
+
             // Days overdue calculation relative to as_of date
             $daysOverdue = $asOf->gt($dueDate) ? (int) $dueDate->diffInDays($asOf, false) : 0;
             if ($daysOverdue < 0) {
@@ -132,23 +164,23 @@ class FinanceReportingService
                 default => '120_plus',
             };
 
-            $invoiceCreditNotes = $creditNotes->get($invoice->id, collect());
-            $creditAmount = (float) $invoiceCreditNotes->sum('applied_amount')
-                + (float) $invoice->scholarshipApplications()->where('status', 'posted')->sum('amount');
+            $creditAmount = (float) ($creditNoteTotals[$invoice->id] ?? 0)
+                + (float) ($scholarshipTotals[$invoice->id] ?? 0);
             $originalAmount = (float) $invoice->total_amount;
             $outstanding = (float) $invoice->balance;
             $paidAmount = max(0.0, $originalAmount - $outstanding - $creditAmount);
 
-            $student = $invoice->student;
-            $studentForm = $student?->grade ?? 'Unassigned';
-            $studentClass = $student?->class_name ?? 'Unassigned';
-            $studentName = $student ? "{$student->first_name} {$student->last_name}" : ($invoice->guardian ? $invoice->guardian->name : 'N/A');
-            $admissionNumber = $student?->admission_number ?? 'N/A';
+            $studentForm = $invoice->student_grade ?: 'Unassigned';
+            $studentClass = $invoice->student_class_name ?: 'Unassigned';
+            $studentFullName = trim(($invoice->student_first_name ?? '') . ' ' . ($invoice->student_last_name ?? ''));
+            $guardianFullName = trim(($invoice->guardian_first_name ?? '') . ' ' . ($invoice->guardian_last_name ?? ''));
+            $studentName = $studentFullName !== '' ? $studentFullName : ($guardianFullName !== '' ? $guardianFullName : 'N/A');
+            $admissionNumber = $invoice->student_admission_number ?: 'N/A';
 
             $row = [
                 'invoice_id' => $invoice->id,
                 'invoice_number' => $invoice->number,
-                'student_id' => $student?->id,
+                'student_id' => $invoice->student_id,
                 'student_name' => $studentName,
                 'admission_number' => $admissionNumber,
                 'form' => $studentForm,
@@ -156,8 +188,8 @@ class FinanceReportingService
                 'academic_year' => $invoice->academic_year ?? 'N/A',
                 'term' => $invoice->term ?? 'N/A',
                 'fee_type' => $invoice->type ?? 'Tuition',
-                'issued_at' => $invoice->issued_at ? $invoice->issued_at->format('Y-m-d') : 'N/A',
-                'due_date' => $invoice->due_date ? $invoice->due_date->format('Y-m-d') : ($invoice->issued_at ? $invoice->issued_at->format('Y-m-d') : 'N/A'),
+                'issued_at' => $issuedCarbon ? $issuedCarbon->format('Y-m-d') : 'N/A',
+                'due_date' => $dueCarbon ? $dueCarbon->format('Y-m-d') : ($issuedCarbon ? $issuedCarbon->format('Y-m-d') : 'N/A'),
                 'days_overdue' => $daysOverdue,
                 'original_amount' => $originalAmount,
                 'paid_amount' => $paidAmount,
