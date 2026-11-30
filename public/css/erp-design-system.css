@@ -382,6 +382,34 @@
         background: #0e1928;
         color: #eff4f8;
     }
+
+    /* Make native date/time calendar & clock picker icons clearly visible on dark inputs */
+    .erp-app input[type="date"],
+    .erp-app input[type="datetime-local"],
+    .erp-app input[type="month"],
+    .erp-app input[type="week"],
+    .erp-app input[type="time"] {
+        color-scheme: dark;
+    }
+
+    .erp-app input[type="date"]::-webkit-calendar-picker-indicator,
+    .erp-app input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+    .erp-app input[type="month"]::-webkit-calendar-picker-indicator,
+    .erp-app input[type="week"]::-webkit-calendar-picker-indicator,
+    .erp-app input[type="time"]::-webkit-calendar-picker-indicator {
+        cursor: pointer;
+        opacity: 0.9;
+        filter: brightness(0) saturate(100%) invert(82%) sepia(24%) saturate(560%) hue-rotate(155deg) brightness(98%) contrast(94%);
+    }
+
+    .erp-app input[type="date"]::-webkit-calendar-picker-indicator:hover,
+    .erp-app input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover,
+    .erp-app input[type="month"]::-webkit-calendar-picker-indicator:hover,
+    .erp-app input[type="week"]::-webkit-calendar-picker-indicator:hover,
+    .erp-app input[type="time"]::-webkit-calendar-picker-indicator:hover {
+        opacity: 1;
+        filter: brightness(0) saturate(100%) invert(90%) sepia(18%) saturate(600%) hue-rotate(155deg) brightness(105%) contrast(96%);
+    }
 }
 
 @media screen and (max-width: 767px) {

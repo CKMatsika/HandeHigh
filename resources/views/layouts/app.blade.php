@@ -24,7 +24,7 @@
             </script>
         @endif
         @stack('styles')
-        <link rel="stylesheet" href="{{ asset('css/erp-design-system.css') }}">
+        <link rel="stylesheet" href="{{ asset('css/erp-design-system.css') }}?v={{ @filemtime(public_path('css/erp-design-system.css')) }}">
     </head>
     <body class="erp-app min-h-screen bg-slate-950 text-slate-100 antialiased">
         <div class="erp-shell min-h-screen flex bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
