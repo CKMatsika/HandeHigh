@@ -17,26 +17,49 @@
     @php
         $readyRows = $batch->stagingRows->where('status', 'validated')->count();
         $heldRows = $batch->stagingRows->where('status', 'unresolved')->count();
+        $pendingRows = $batch->stagingRows->where('status', '!=', 'posted')->values();
+        $postedRows = $batch->stagingRows->where('status', 'posted')->values();
+        $viewTab = request('view') === 'posted' ? 'posted' : 'pending';
+        $visibleRows = $viewTab === 'posted' ? $postedRows : $pendingRows;
         $totalAmount = $batch->stagingRows->sum(fn ($row) => (float) $row->amount);
         $readyAmount = $batch->stagingRows->where('status', 'validated')->sum(fn ($row) => (float) $row->amount);
         $cashAccounts = $accounts->filter(fn ($account) => in_array($account->category, ['cash', 'bank'], true));
         $offsetAccounts = $accounts->filter(fn ($account) => in_array($account->type, ['expense', 'liability'], true));
     @endphp
 
-    <div class="grid gap-3 sm:grid-cols-3">
+    <div class="grid gap-3 sm:grid-cols-4">
         <div class="rounded-xl border border-slate-800 bg-slate-900 p-4"><div class="text-xs text-slate-400">Rows ready</div><div class="mt-1 text-2xl font-semibold text-emerald-300">{{ $readyRows }}</div></div>
         <div class="rounded-xl border border-slate-800 bg-slate-900 p-4"><div class="text-xs text-slate-400">Rows held</div><div class="mt-1 text-2xl font-semibold text-amber-200">{{ $heldRows }}</div></div>
+        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4"><div class="text-xs text-slate-400">Rows posted</div><div class="mt-1 text-2xl font-semibold text-blue-300">{{ $postedRows->count() }}</div></div>
         <div class="rounded-xl border border-slate-800 bg-slate-900 p-4"><div class="text-xs text-slate-400">Source expense total</div><div class="mt-1 text-2xl font-semibold text-slate-100">${{ number_format($totalAmount, 2) }}</div></div>
     </div>
 
     <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 text-sm text-slate-300">
-        Review the source reference and evidence, then choose the cash/bank account and expense offset account for each row. You can post validated rows while other rows remain held; only the rows marked Validated will post, and held rows will stay in this batch for later review. Each post is transactional and creates a balanced journal through the existing accounting service.
+        Review the source reference and evidence, then choose the cash/bank account and expense offset account for each row. Posted rows automatically move to the <strong>Posted</strong> tab so you only see remaining transactions to work on. Each post is transactional and creates a balanced journal through the existing accounting service.
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap gap-2">
+            <a href="{{ route('admin.cashbook.import-expenses.show', $batch) }}"
+               class="rounded-full px-4 py-1.5 text-xs font-semibold transition {{ $viewTab === 'pending' ? 'bg-indigo-600 text-white' : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800' }}">
+                To Review / Pending ({{ $pendingRows->count() }})
+            </a>
+            <a href="{{ route('admin.cashbook.import-expenses.show', ['batch' => $batch, 'view' => 'posted']) }}"
+               class="rounded-full px-4 py-1.5 text-xs font-semibold transition {{ $viewTab === 'posted' ? 'bg-blue-600 text-white' : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800' }}">
+                Posted ({{ $postedRows->count() }})
+            </a>
+        </div>
+        <span class="text-xs text-slate-400">
+            Showing {{ $visibleRows->count() }} {{ $viewTab === 'posted' ? 'posted' : 'remaining' }} transaction{{ $visibleRows->count() === 1 ? '' : 's' }}
+        </span>
     </div>
 
     <div class="space-y-4">
-        @foreach($batch->stagingRows as $row)
-            @php($mapping = $row->parsed_data ?? [])
-            @php($raw = $row->raw_data ?? [])
+        @forelse($visibleRows as $row)
+            @php
+                $mapping = $row->parsed_data ?? [];
+                $raw = $row->raw_data ?? [];
+            @endphp
             <article class="rounded-xl border {{ $row->status === 'validated' ? 'border-emerald-900/70' : ($row->status === 'posted' ? 'border-blue-900/70' : 'border-amber-900/70') }} bg-slate-900 p-4 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -92,7 +115,15 @@
                     </form>
                 @endif
             </article>
-        @endforeach
+        @empty
+            <div class="rounded-xl border border-slate-800 bg-slate-900 p-8 text-center text-sm text-slate-400">
+                @if($viewTab === 'posted')
+                    No expense transactions have been posted from this batch yet.
+                @else
+                    All expense transactions in this batch have been posted. Switch to the <strong>Posted ({{ $postedRows->count() }})</strong> tab to inspect journal batch references.
+                @endif
+            </div>
+        @endforelse
     </div>
 
     @if($batch->status !== 'posted')
