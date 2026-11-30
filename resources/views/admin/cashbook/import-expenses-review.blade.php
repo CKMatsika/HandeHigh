@@ -25,6 +25,12 @@
         $readyAmount = $batch->stagingRows->where('status', 'validated')->sum(fn ($row) => (float) $row->amount);
         $cashAccounts = $accounts->filter(fn ($account) => in_array($account->category, ['cash', 'bank'], true));
         $offsetAccounts = $accounts->filter(fn ($account) => in_array($account->type, ['expense', 'liability'], true));
+        $canCreateAccount = auth()->user()?->hasRole('super-admin') || auth()->user()?->can('accounts.create');
+        $addAccountUrl = route('admin.accounts.create', [
+            'type' => 'expense',
+            'category' => 'other_expense',
+            'return_to' => route('admin.cashbook.import-expenses.show', $batch, false),
+        ]);
     @endphp
 
     <div class="grid gap-3 sm:grid-cols-4">
@@ -83,7 +89,12 @@
                             </select>
                         </div>
                         <div>
-                            <label class="mb-1 block text-xs text-slate-400">Expense / liability account</label>
+                            <div class="mb-1 flex items-center justify-between gap-2">
+                                <label class="block text-xs text-slate-400">Expense / liability account</label>
+                                @if($canCreateAccount)
+                                    <a href="{{ $addAccountUrl }}" class="text-[11px] font-medium text-sky-300 hover:text-sky-200 hover:underline">+ Add new account</a>
+                                @endif
+                            </div>
                             <select name="offset_account_id" required class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
                                 <option value="">Select account</option>
                                 @foreach($offsetAccounts as $account)

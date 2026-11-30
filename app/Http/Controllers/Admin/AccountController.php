@@ -79,6 +79,13 @@ class AccountController extends Controller
 
         $selectedParentId = $request->input('parent_id');
         $selectedParent = $selectedParentId ? Account::where('school_id', $school->id)->find($selectedParentId) : null;
+        $returnTo = $this->sanitizeReturnTo($request->input('return_to'));
+        $defaultType = in_array($request->input('type'), ['asset', 'liability', 'equity', 'revenue', 'expense'], true)
+            ? (string) $request->input('type')
+            : null;
+        $defaultCategory = in_array($request->input('category'), self::VALID_CATEGORIES, true)
+            ? (string) $request->input('category')
+            : ($defaultType === 'expense' ? 'other_expense' : null);
 
         $parents = Account::where('school_id', $school->id)
             ->where('is_active', true)
@@ -86,7 +93,17 @@ class AccountController extends Controller
             ->orderBy('code')
             ->get();
 
-        return view('admin.accounts.create', compact('parents', 'selectedParent'));
+        return view('admin.accounts.create', compact('parents', 'selectedParent', 'returnTo', 'defaultType', 'defaultCategory'));
+    }
+
+    private function sanitizeReturnTo(?string $returnTo): ?string
+    {
+        $returnTo = trim((string) $returnTo);
+        if ($returnTo === '' || ! str_starts_with($returnTo, '/admin/') || str_starts_with($returnTo, '//')) {
+            return null;
+        }
+
+        return $returnTo;
     }
 
     public const VALID_CATEGORIES = [
@@ -151,6 +168,11 @@ class AccountController extends Controller
                 'is_active' => $request->has('is_active') ? (bool) $request->input('is_active') : true,
                 'opening_balance' => (float) ($request->input('opening_balance') ?? 0),
             ]));
+
+            $returnTo = $this->sanitizeReturnTo($request->input('return_to'));
+            if ($returnTo) {
+                return redirect($returnTo)->with('success', 'Account [' . $account->code . ' · ' . $account->name . '] created and is now available in the dropdown.');
+            }
 
             return redirect()->route('admin.accounts.index')->with('success', 'Account [' . $account->code . '] created successfully.');
         } catch (\Throwable $e) {
