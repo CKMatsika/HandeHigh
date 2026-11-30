@@ -629,6 +629,10 @@
                                     <x-nav-icon name="cash" class="text-amber-400" />
                                     <span>Outstanding Fees</span>
                                 </a>
+                                <a href="{{ route('admin.reports.student-invoice-reconciliation') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.reports.student-invoice-reconciliation*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
+                                    <x-nav-icon name="scale" class="text-sky-400" />
+                                    <span>Invoice Register &amp; Reconciliation</span>
+                                </a>
                                 <a href="{{ route('admin.reports.fee-collections') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.reports.fee-collections') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
                                     <x-nav-icon name="receipt" class="text-emerald-400" />
                                     <span>Fee Collections Register</span>

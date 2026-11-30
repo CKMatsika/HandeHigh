@@ -20,6 +20,7 @@ use App\Services\Finance\FinanceReportingService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Facades\Excel;
 
 
@@ -1070,5 +1071,526 @@ class FinancialReportController extends Controller
         };
 
         return response()->stream($callback, 200, $headers);
+    }
+
+    /**
+     * Alphabetical Student Invoice Count Register & Fee Register Spreadsheet Reconciliation
+     */
+    public function studentInvoiceReconciliation(Request $request)
+    {
+        $school = Auth::user()?->school;
+        if (! $school) {
+            abort(403);
+        }
+
+        $academicYear = trim((string) $request->input('academic_year', date('Y')));
+        $term = trim((string) $request->input('term', 'Term 1'));
+        $residency = trim((string) $request->input('residency', ''));
+        $onlyMultiple = $request->boolean('only_multiple');
+        $search = trim((string) $request->input('search', ''));
+        $feeMode = in_array($request->input('fee_mode'), ['direct', 'divide_by_3'], true)
+            ? (string) $request->input('fee_mode')
+            : 'direct';
+
+        $availableYears = DB::table('invoices')
+            ->where('school_id', $school->id)
+            ->whereNotNull('academic_year')
+            ->where('academic_year', '!=', '')
+            ->distinct()
+            ->orderByDesc('academic_year')
+            ->pluck('academic_year');
+
+        // 1. Lightweight query for all non-cancelled ERP invoices in the selected year/term
+        $invoiceQuery = DB::table('invoices')
+            ->leftJoin('students', 'students.id', '=', 'invoices.student_id')
+            ->where('invoices.school_id', $school->id)
+            ->whereNotIn('invoices.status', ['cancelled', 'void', 'deleted'])
+            ->select([
+                'invoices.id',
+                'invoices.number',
+                'invoices.student_id',
+                'invoices.academic_year',
+                'invoices.term',
+                'invoices.total_amount',
+                'invoices.balance',
+                'invoices.status as invoice_status',
+                'students.first_name',
+                'students.other_names',
+                'students.last_name',
+                'students.admission_number',
+                'students.registration_number',
+                'students.grade',
+                'students.class_name',
+                'students.is_boarding',
+                'students.status as student_status',
+            ]);
+
+        if ($academicYear !== '' && $academicYear !== 'all') {
+            $invoiceQuery->where('invoices.academic_year', $academicYear);
+        }
+        if ($term !== '' && $term !== 'all') {
+            $invoiceQuery->whereIn('invoices.term', $this->reconciliationTermLabels($term));
+        }
+
+        $erpByStudent = [];
+        foreach ($invoiceQuery->orderBy('invoices.id')->cursor() as $inv) {
+            $sid = (int) ($inv->student_id ?? 0);
+            if (! isset($erpByStudent[$sid])) {
+                $surname = trim((string) ($inv->last_name ?? ''));
+                $given = trim(implode(' ', array_filter([$inv->first_name ?? '', $inv->other_names ?? ''])));
+                $erpByStudent[$sid] = [
+                    'student_id' => $sid,
+                    'surname' => $surname,
+                    'given_names' => $given,
+                    'display_name' => $surname !== '' ? "{$surname}, {$given}" : ($given !== '' ? $given : "Student #{$sid}"),
+                    'admission_number' => trim((string) ($inv->admission_number ?? '')),
+                    'registration_number' => trim((string) ($inv->registration_number ?? '')),
+                    'grade' => trim((string) ($inv->grade ?? '')),
+                    'class_name' => trim((string) ($inv->class_name ?? '')),
+                    'is_boarding' => (bool) ($inv->is_boarding ?? false),
+                    'residency' => ! empty($inv->is_boarding) ? 'BOARDER' : 'DAY',
+                    'student_status' => (string) ($inv->student_status ?? 'unknown'),
+                    'invoice_count' => 0,
+                    'total_invoiced' => 0.0,
+                    'total_balance' => 0.0,
+                    'total_paid' => 0.0,
+                    'invoices' => [],
+                ];
+            }
+            $invoiced = (float) $inv->total_amount;
+            $balance = (float) $inv->balance;
+            $erpByStudent[$sid]['invoice_count']++;
+            $erpByStudent[$sid]['total_invoiced'] += $invoiced;
+            $erpByStudent[$sid]['total_balance'] += $balance;
+            $erpByStudent[$sid]['total_paid'] += max(0.0, $invoiced - $balance);
+            $erpByStudent[$sid]['invoices'][] = [
+                'id' => (int) $inv->id,
+                'number' => (string) $inv->number,
+                'term' => (string) $inv->term,
+                'total_amount' => $invoiced,
+                'balance' => $balance,
+                'status' => (string) $inv->invoice_status,
+            ];
+        }
+
+        // Sort strictly alphabetically A-Z by surname, then given_names, then student_id
+        uasort($erpByStudent, function ($a, $b) {
+            $cmp = strcasecmp($a['surname'], $b['surname']);
+            if ($cmp !== 0) {
+                return $cmp;
+            }
+            $cmp = strcasecmp($a['given_names'], $b['given_names']);
+            return $cmp !== 0 ? $cmp : ($a['student_id'] <=> $b['student_id']);
+        });
+
+        // Filtered alphabetical register for Mode 1
+        $registerRows = collect(array_values($erpByStudent))->filter(function ($row) use ($residency, $onlyMultiple, $search) {
+            if ($residency === 'boarding' && ! $row['is_boarding']) {
+                return false;
+            }
+            if ($residency === 'day' && $row['is_boarding']) {
+                return false;
+            }
+            if ($onlyMultiple && $row['invoice_count'] <= 1) {
+                return false;
+            }
+            if ($search !== '') {
+                $needle = mb_strtolower($search);
+                $haystack = mb_strtolower(implode(' ', [
+                    $row['student_id'],
+                    $row['surname'],
+                    $row['given_names'],
+                    $row['admission_number'],
+                    $row['registration_number'],
+                    $row['grade'],
+                    $row['class_name'],
+                ]));
+                if (! str_contains($haystack, $needle)) {
+                    return false;
+                }
+            }
+            return true;
+        })->values();
+
+        $registerSummary = [
+            'students_count' => $registerRows->count(),
+            'total_invoices' => $registerRows->sum('invoice_count'),
+            'multiple_invoice_students' => $registerRows->where('invoice_count', '>', 1)->count(),
+            'total_invoiced' => $registerRows->sum('total_invoiced'),
+            'total_paid' => $registerRows->sum('total_paid'),
+            'total_balance' => $registerRows->sum('total_balance'),
+        ];
+
+        // 2. Mode 2: Optional Spreadsheet Upload & Reconciliation (in-memory, zero DB writes)
+        $reconciliation = null;
+        $uploadError = null;
+        if ($request->isMethod('post') && $request->hasFile('spreadsheet')) {
+            $request->validate([
+                'spreadsheet' => ['required', 'file', 'max:10240', 'mimes:csv,txt,xlsx,xls'],
+            ]);
+
+            try {
+                $file = $request->file('spreadsheet');
+                $sheetRows = $this->parseFeeRegisterFile($file->getRealPath(), strtolower((string) $file->getClientOriginalExtension()), $feeMode);
+
+                // Build lookup indices on ERP invoiced students
+                $byNumber = [];
+                $byFullName = [];
+                $byShortName = [];
+                foreach ($erpByStudent as $sid => $row) {
+                    foreach ([$row['admission_number'], $row['registration_number']] as $num) {
+                        $tok = $this->normalizeReconciliationToken($num);
+                        if ($tok !== '' && strlen($tok) >= 3) {
+                            $byNumber[$tok][] = $sid;
+                        }
+                    }
+                    $fullTok = $this->normalizeReconciliationToken($row['surname'] . ' ' . $row['given_names']);
+                    if ($fullTok !== '') {
+                        $byFullName[$fullTok][] = $sid;
+                    }
+                    $firstOnly = trim(explode(' ', $row['given_names'])[0] ?? '');
+                    $shortTok = $this->normalizeReconciliationToken($row['surname'] . ' ' . $firstOnly);
+                    if ($shortTok !== '') {
+                        $byShortName[$shortTok][] = $sid;
+                    }
+                }
+
+                // Also build a lightweight lookup of ALL active school students (for Sheet-Only students so we can link to their Finance tab!)
+                $allSchoolStudentsByName = [];
+                $allSchoolStudentsByNumber = [];
+                foreach (DB::table('students')->where('school_id', $school->id)->where('status', '!=', 'archived')->select(['id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number'])->cursor() as $st) {
+                    foreach ([$st->admission_number, $st->registration_number] as $num) {
+                        $tok = $this->normalizeReconciliationToken((string) $num);
+                        if ($tok !== '' && strlen($tok) >= 3) {
+                            $allSchoolStudentsByNumber[$tok] = (int) $st->id;
+                        }
+                    }
+                    $tokFull = $this->normalizeReconciliationToken(($st->last_name ?? '') . ' ' . ($st->first_name ?? '') . ' ' . ($st->other_names ?? ''));
+                    if ($tokFull !== '') {
+                        $allSchoolStudentsByName[$tokFull] = (int) $st->id;
+                    }
+                    $tokShort = $this->normalizeReconciliationToken(($st->last_name ?? '') . ' ' . ($st->first_name ?? ''));
+                    if ($tokShort !== '' && ! isset($allSchoolStudentsByName[$tokShort])) {
+                        $allSchoolStudentsByName[$tokShort] = (int) $st->id;
+                    }
+                }
+
+                $matchedErpIds = [];
+                $reconRows = [];
+
+                foreach ($sheetRows as $sRow) {
+                    $matchedSid = null;
+                    $numTok = $this->normalizeReconciliationToken($sRow['student_number']);
+                    if ($numTok !== '' && isset($byNumber[$numTok])) {
+                        foreach ($byNumber[$numTok] as $candidateSid) {
+                            if (! isset($matchedErpIds[$candidateSid])) {
+                                $matchedSid = $candidateSid;
+                                break;
+                            }
+                        }
+                    }
+                    if ($matchedSid === null) {
+                        $fullTok = $this->normalizeReconciliationToken($sRow['surname'] . ' ' . $sRow['given_names']);
+                        if ($fullTok !== '' && isset($byFullName[$fullTok])) {
+                            foreach ($byFullName[$fullTok] as $candidateSid) {
+                                if (! isset($matchedErpIds[$candidateSid])) {
+                                    $matchedSid = $candidateSid;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if ($matchedSid === null) {
+                        $firstOnly = trim(explode(' ', $sRow['given_names'])[0] ?? '');
+                        $shortTok = $this->normalizeReconciliationToken($sRow['surname'] . ' ' . $firstOnly);
+                        if ($shortTok !== '' && isset($byShortName[$shortTok])) {
+                            foreach ($byShortName[$shortTok] as $candidateSid) {
+                                if (! isset($matchedErpIds[$candidateSid])) {
+                                    $matchedSid = $candidateSid;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    $sheetFee = round((float) $sRow['expected_fee'], 2);
+
+                    if ($matchedSid !== null) {
+                        $matchedErpIds[$matchedSid] = true;
+                        $erp = $erpByStudent[$matchedSid];
+                        $erpFee = round((float) $erp['total_invoiced'], 2);
+                        $variance = round($erpFee - $sheetFee, 2);
+
+                        $sheetCatNorm = strtoupper(trim($sRow['category']));
+                        $sheetIsBoarder = str_contains($sheetCatNorm, 'BOARD');
+                        $sheetIsDay = $sheetCatNorm === 'DAY' || $sheetCatNorm === 'D';
+
+                        if ($erp['invoice_count'] > 1) {
+                            $status = 'duplicate_in_erp';
+                            $diagnosis = "Duplicate invoicing: {$erp['invoice_count']} active invoices raised in ERP. Cancel/credit the duplicate invoice.";
+                        } elseif (abs($variance) < 0.01) {
+                            $status = 'matched_exact';
+                            $diagnosis = 'Matched exactly ($0.00 variance).';
+                        } else {
+                            $status = 'amount_mismatch';
+                            if ($erp['is_boarding'] && $sheetIsDay) {
+                                $diagnosis = 'Residency mismatch: ERP billed as BOARDER, spreadsheet shows DAY. Update residency & issue Credit Note.';
+                            } elseif (! $erp['is_boarding'] && $sheetIsBoarder) {
+                                $diagnosis = 'Residency mismatch: ERP billed as DAY, spreadsheet shows BOARDER. Update residency & adjust invoice.';
+                            } elseif ($variance > 0) {
+                                $diagnosis = 'ERP raised $' . number_format($variance, 2) . ' more than spreadsheet (check form rate, levies, or scholarship).';
+                            } else {
+                                $diagnosis = 'ERP raised $' . number_format(abs($variance), 2) . ' less than spreadsheet (check form rate or levies).';
+                            }
+                        }
+
+                        $reconRows[] = [
+                            'status' => $status,
+                            'surname' => $erp['surname'] ?: $sRow['surname'],
+                            'given_names' => $erp['given_names'] ?: $sRow['given_names'],
+                            'display_name' => $erp['display_name'],
+                            'student_id' => $erp['student_id'],
+                            'student_number' => $sRow['student_number'] ?: ($erp['admission_number'] ?: $erp['registration_number']),
+                            'erp_category' => $erp['residency'],
+                            'sheet_category' => $sRow['category'] ?: '—',
+                            'invoice_count' => $erp['invoice_count'],
+                            'invoices' => $erp['invoices'],
+                            'erp_invoiced' => $erpFee,
+                            'sheet_expected' => $sheetFee,
+                            'variance' => $variance,
+                            'diagnosis' => $diagnosis,
+                        ];
+                    } else {
+                        // In Spreadsheet Only (not invoiced in ERP)
+                        if ($sheetFee <= 0) {
+                            continue; // Skip 0-billed placeholder rows in spreadsheet
+                        }
+                        $linkedSid = null;
+                        if ($numTok !== '' && isset($allSchoolStudentsByNumber[$numTok])) {
+                            $linkedSid = $allSchoolStudentsByNumber[$numTok];
+                        } else {
+                            $fullTok = $this->normalizeReconciliationToken($sRow['surname'] . ' ' . $sRow['given_names']);
+                            $firstOnly = trim(explode(' ', $sRow['given_names'])[0] ?? '');
+                            $shortTok = $this->normalizeReconciliationToken($sRow['surname'] . ' ' . $firstOnly);
+                            $linkedSid = $allSchoolStudentsByName[$fullTok] ?? $allSchoolStudentsByName[$shortTok] ?? null;
+                        }
+
+                        $reconRows[] = [
+                            'status' => 'sheet_only',
+                            'surname' => $sRow['surname'],
+                            'given_names' => $sRow['given_names'],
+                            'display_name' => trim($sRow['surname'] . ', ' . $sRow['given_names'], ', '),
+                            'student_id' => $linkedSid,
+                            'student_number' => $sRow['student_number'],
+                            'erp_category' => '—',
+                            'sheet_category' => $sRow['category'] ?: '—',
+                            'invoice_count' => 0,
+                            'invoices' => [],
+                            'erp_invoiced' => 0.0,
+                            'sheet_expected' => $sheetFee,
+                            'variance' => round(-$sheetFee, 2),
+                            'diagnosis' => $linkedSid
+                                ? 'Student exists in ERP (ID #' . $linkedSid . ') with 0 invoices for this term — raise invoice or check spelling.'
+                                : 'In spreadsheet only — not matched to any invoiced ERP student (check spelling or create student & invoice).',
+                        ];
+                    }
+                }
+
+                // Remaining ERP invoiced students not found on the spreadsheet
+                foreach ($erpByStudent as $sid => $erp) {
+                    if (isset($matchedErpIds[$sid])) {
+                        continue;
+                    }
+                    $erpFee = round((float) $erp['total_invoiced'], 2);
+                    $status = $erp['invoice_count'] > 1 ? 'duplicate_in_erp' : 'erp_only';
+                    $diagnosis = $erp['student_status'] === 'archived'
+                        ? 'Archived student still has active invoice(s) in ERP — cancel/credit invoice.'
+                        : ($erp['invoice_count'] > 1
+                            ? "Not matched on spreadsheet AND has {$erp['invoice_count']} invoices in ERP — verify duplicate profile/invoice."
+                            : 'Invoiced in ERP but not matched on spreadsheet (check spelling difference, duplicate profile, or transferred student).');
+
+                    $reconRows[] = [
+                        'status' => $status,
+                        'surname' => $erp['surname'],
+                        'given_names' => $erp['given_names'],
+                        'display_name' => $erp['display_name'],
+                        'student_id' => $erp['student_id'],
+                        'student_number' => $erp['admission_number'] ?: $erp['registration_number'],
+                        'erp_category' => $erp['residency'],
+                        'sheet_category' => '—',
+                        'invoice_count' => $erp['invoice_count'],
+                        'invoices' => $erp['invoices'],
+                        'erp_invoiced' => $erpFee,
+                        'sheet_expected' => 0.0,
+                        'variance' => $erpFee,
+                        'diagnosis' => $diagnosis,
+                    ];
+                }
+
+                // Sort reconciliation rows strictly A-Z by surname, then given_names
+                usort($reconRows, function ($a, $b) {
+                    $cmp = strcasecmp($a['surname'], $b['surname']);
+                    return $cmp !== 0 ? $cmp : strcasecmp($a['given_names'], $b['given_names']);
+                });
+
+                $reconCollection = collect($reconRows);
+                $erpTotal = round((float) $reconCollection->sum('erp_invoiced'), 2);
+                $sheetTotal = round((float) $reconCollection->sum('sheet_expected'), 2);
+
+                $reconciliation = [
+                    'filename' => $file->getClientOriginalName(),
+                    'fee_mode' => $feeMode,
+                    'rows' => $reconCollection,
+                    'summary' => [
+                        'erp_total' => $erpTotal,
+                        'sheet_total' => $sheetTotal,
+                        'net_variance' => round($erpTotal - $sheetTotal, 2),
+                        'matched_exact_count' => $reconCollection->where('status', 'matched_exact')->count(),
+                        'duplicate_count' => $reconCollection->where('status', 'duplicate_in_erp')->count(),
+                        'duplicate_variance' => round((float) $reconCollection->where('status', 'duplicate_in_erp')->sum('variance'), 2),
+                        'mismatch_count' => $reconCollection->where('status', 'amount_mismatch')->count(),
+                        'mismatch_variance' => round((float) $reconCollection->where('status', 'amount_mismatch')->sum('variance'), 2),
+                        'erp_only_count' => $reconCollection->where('status', 'erp_only')->count(),
+                        'erp_only_variance' => round((float) $reconCollection->where('status', 'erp_only')->sum('variance'), 2),
+                        'sheet_only_count' => $reconCollection->where('status', 'sheet_only')->count(),
+                        'sheet_only_variance' => round((float) $reconCollection->where('status', 'sheet_only')->sum('variance'), 2),
+                    ],
+                ];
+            } catch (\Throwable $e) {
+                $uploadError = 'Could not parse the uploaded spreadsheet: ' . $e->getMessage();
+            }
+        }
+
+        return view('admin.reports.student-invoice-reconciliation', [
+            'school' => $school,
+            'availableYears' => $availableYears,
+            'registerRows' => $registerRows,
+            'registerSummary' => $registerSummary,
+            'reconciliation' => $reconciliation,
+            'uploadError' => $uploadError,
+            'filters' => [
+                'academic_year' => $academicYear,
+                'term' => $term,
+                'residency' => $residency,
+                'only_multiple' => $onlyMultiple,
+                'search' => $search,
+                'fee_mode' => $feeMode,
+            ],
+        ]);
+    }
+
+    private function parseFeeRegisterFile(string $path, string $extension, string $feeMode): array
+    {
+        $rawRows = [];
+        if (in_array($extension, ['csv', 'txt'], true)) {
+            $handle = fopen($path, 'r');
+            if ($handle === false) {
+                throw new \RuntimeException('Unable to open uploaded CSV file.');
+            }
+            while (($data = fgetcsv($handle)) !== false) {
+                $rawRows[] = $data;
+            }
+            fclose($handle);
+        } else {
+            $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($path);
+            $rawRows = $spreadsheet->getActiveSheet()->toArray(null, true, false, false);
+        }
+
+        // Auto-detect header row containing SURNAME and NAME
+        $headerIdx = null;
+        $surnameCol = 1;
+        $nameCol = 2;
+        $studentNoCol = 0;
+        $categoryCol = 4;
+        $expectedFeeCol = 5;
+
+        foreach ($rawRows as $idx => $row) {
+            if ($idx > 25) {
+                break;
+            }
+            $upper = array_map(static fn ($v) => strtoupper(trim((string) $v)), $row);
+            $sPos = array_search('SURNAME', $upper, true);
+            $nPos = array_search('NAME', $upper, true);
+            if ($sPos !== false && $nPos !== false) {
+                $headerIdx = $idx;
+                $surnameCol = (int) $sPos;
+                $nameCol = (int) $nPos;
+                $studentNoCol = max(0, $surnameCol - 1);
+                $catPos = array_search('CATEGORY', $upper, true);
+                $categoryCol = $catPos !== false ? (int) $catPos : ($nameCol + 2);
+                $expectedFeeCol = $categoryCol + 1;
+                break;
+            }
+        }
+
+        $startIdx = $headerIdx !== null ? ($headerIdx + 1) : 0;
+        $parsed = [];
+
+        for ($i = $startIdx; $i < count($rawRows); $i++) {
+            $row = $rawRows[$i];
+            $col0 = trim((string) ($row[$studentNoCol] ?? ''));
+            $surname = trim((string) ($row[$surnameCol] ?? ''));
+            $given = trim((string) ($row[$nameCol] ?? ''));
+            $category = trim((string) ($row[$categoryCol] ?? ''));
+            $rawFee = trim((string) ($row[$expectedFeeCol] ?? ''));
+
+            // Skip sub-header / blank / totals rows
+            $upperSurname = strtoupper($surname);
+            $upperCol0 = strtoupper($col0);
+            if ($upperSurname === 'TOTALS' || $upperSurname === 'TOTAL' || $upperCol0 === 'TOTALS' || $upperCol0 === 'NUMBER' || str_contains($upperSurname, 'SURNAME')) {
+                continue;
+            }
+            if ($surname === '' && $given === '') {
+                continue;
+            }
+            // Skip multi-line header continuations (e.g. "TERM 1 - 2026" in fee col with blank surname)
+            if ($rawFee !== '' && ! is_numeric(str_replace([',', '$', ' '], '', $rawFee)) && strtoupper($rawFee) !== 'NAN') {
+                continue;
+            }
+
+            $fee = $this->parseFeeAmount($rawFee);
+            if ($feeMode === 'divide_by_3' && $fee > 0) {
+                $fee = round($fee / 3, 2);
+            }
+
+            // Treat col0 as student_number only if it looks like a code (e.g. H26/1/002), not just a plain sequential line number
+            $studentNumber = (str_contains($col0, '/') || preg_match('/[A-Za-z]/', $col0)) ? $col0 : '';
+
+            $parsed[] = [
+                'student_number' => $studentNumber,
+                'surname' => $surname,
+                'given_names' => $given,
+                'category' => $category,
+                'expected_fee' => $fee,
+            ];
+        }
+
+        return $parsed;
+    }
+
+    private function parseFeeAmount(string $value): float
+    {
+        $clean = str_replace([',', '$', ' '], '', trim($value));
+        if ($clean === '' || ! is_numeric($clean)) {
+            return 0.0;
+        }
+        return round((float) $clean, 2);
+    }
+
+    private function normalizeReconciliationToken(string $value): string
+    {
+        return mb_strtolower(preg_replace('/[^\pL\pN]+/u', '', trim($value)) ?? '');
+    }
+
+    private function reconciliationTermLabels(string $term): array
+    {
+        $normalized = preg_replace('/[^a-z0-9]/', '', mb_strtolower(trim($term)));
+
+        return match ($normalized) {
+            '1', 'term1', 'firstterm' => ['1', 'Term 1', 'Term1', 'First Term'],
+            '2', 'term2', 'secondterm' => ['2', 'Term 2', 'Term2', 'Second Term'],
+            '3', 'term3', 'thirdterm' => ['3', 'Term 3', 'Term3', 'Third Term'],
+            default => [$term],
+        };
     }
 }

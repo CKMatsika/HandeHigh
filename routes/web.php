@@ -385,6 +385,7 @@ Route::middleware(['auth'])->group(function () {
             Route::get('reports/fee-collections/export', [FinancialReportController::class, 'exportFeeCollections'])->name('reports.fee-collections.export');
             Route::get('reports/outstanding-fees', [FinancialReportController::class, 'outstandingFees'])->name('reports.outstanding-fees');
             Route::get('reports/outstanding-fees/export', [FinancialReportController::class, 'exportOutstandingFees'])->name('reports.outstanding-fees.export');
+            Route::match(['get', 'post'], 'reports/student-invoice-reconciliation', [FinancialReportController::class, 'studentInvoiceReconciliation'])->name('reports.student-invoice-reconciliation');
             Route::get('reports/collection-summary', [FinancialReportController::class, 'collectionSummary'])->name('reports.collection-summary');
             Route::get('reports/income-expenditure', [FinancialReportController::class, 'incomeExpenditure'])->name('reports.income-expenditure');
             Route::get('reports/income-expenditure/export', [FinancialReportController::class, 'exportIncomeExpenditure'])->name('reports.income-expenditure.export');
