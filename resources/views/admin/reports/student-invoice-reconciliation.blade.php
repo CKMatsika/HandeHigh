@@ -102,7 +102,9 @@
 
     <!-- Mode 2 Output: Reconciliation Results (when spreadsheet uploaded/cached) -->
     @if($reconciliation)
-        @php($rs = $reconciliation['summary'])
+        @php
+            $rs = $reconciliation['summary'];
+        @endphp
         <section class="space-y-4">
             <div class="rounded-2xl border border-sky-800/60 bg-slate-900/90 p-5">
                 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -193,8 +195,12 @@
                                     <td class="px-3 py-2 font-medium text-slate-100">
                                         {{ $row['display_name'] }}
                                         <span class="block text-[10px] text-slate-500">
-                                            @if($row['student_id'])ERP ID #{{ $row['student_id'] }}@endif
-                                            @if($row['student_number']) · {{ $row['student_number'] }}@endif
+                                            @if($row['student_id'])
+                                                ERP ID #{{ $row['student_id'] }}
+                                            @endif
+                                            @if($row['student_number'])
+                                                · {{ $row['student_number'] }}
+                                            @endif
                                         </span>
                                     </td>
                                     <td class="px-3 py-2 text-slate-300">{{ $row['erp_category'] }} / {{ $row['sheet_category'] }}</td>
@@ -319,7 +325,12 @@
                                 <td class="px-3 py-2 text-slate-500">{{ $idx + 1 }}</td>
                                 <td class="px-3 py-2 font-medium text-slate-100">
                                     {{ $row['display_name'] }}
-                                    <span class="block text-[10px] text-slate-500">ERP ID #{{ $row['student_id'] }}@if($row['student_status'] === 'archived') · <span class="text-rose-400">Archived</span>@endif</span>
+                                    <span class="block text-[10px] text-slate-500">
+                                        ERP ID #{{ $row['student_id'] }}
+                                        @if($row['student_status'] === 'archived')
+                                            · <span class="text-rose-400">Archived</span>
+                                        @endif
+                                    </span>
                                 </td>
                                 <td class="px-3 py-2 font-mono text-slate-400">{{ $row['admission_number'] ?: ($row['registration_number'] ?: '—') }}</td>
                                 <td class="px-3 py-2 text-slate-300">{{ $row['grade'] ?: '—' }} {{ $row['class_name'] }} · <span class="text-slate-400">{{ $row['residency'] }}</span></td>
