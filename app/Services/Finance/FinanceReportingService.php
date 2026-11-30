@@ -230,6 +230,7 @@ class FinanceReportingService
                 return [
                     'group_key' => $key,
                     'group_label' => 'Form: ' . $key,
+                    'student_count' => $groupRows->pluck('student_id')->filter()->unique()->count() ?: $groupRows->count(),
                     'rows' => $groupRows,
                     'total_invoiced' => $groupRows->sum('original_amount'),
                     'total_paid' => $groupRows->sum('paid_amount'),
@@ -248,6 +249,7 @@ class FinanceReportingService
                 return [
                     'group_key' => $key,
                     'group_label' => 'Class: ' . $key,
+                    'student_count' => $groupRows->pluck('student_id')->filter()->unique()->count() ?: $groupRows->count(),
                     'rows' => $groupRows,
                     'total_invoiced' => $groupRows->sum('original_amount'),
                     'total_paid' => $groupRows->sum('paid_amount'),
@@ -266,6 +268,7 @@ class FinanceReportingService
                 return [
                     'group_key' => $key,
                     'group_label' => $key . ' (' . ($groupRows->first()['admission_number'] ?? '') . ')',
+                    'student_count' => $groupRows->pluck('student_id')->filter()->unique()->count() ?: $groupRows->count(),
                     'rows' => $groupRows,
                     'total_invoiced' => $groupRows->sum('original_amount'),
                     'total_paid' => $groupRows->sum('paid_amount'),
@@ -284,6 +287,7 @@ class FinanceReportingService
                 return [
                     'group_key' => $key,
                     'group_label' => 'Fee Type: ' . ucfirst($key),
+                    'student_count' => $groupRows->pluck('student_id')->filter()->unique()->count() ?: $groupRows->count(),
                     'rows' => $groupRows,
                     'total_invoiced' => $groupRows->sum('original_amount'),
                     'total_paid' => $groupRows->sum('paid_amount'),
