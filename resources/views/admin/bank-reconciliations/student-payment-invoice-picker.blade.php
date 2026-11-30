@@ -31,6 +31,39 @@
         <div class="border-b border-slate-800 px-4 py-3 text-sm font-medium text-slate-200">{{ $invoices->total() }} outstanding Term 1 2026 invoice(s)</div>
         @if($invoices->isEmpty())
             <div class="p-8 text-center text-sm text-slate-400">No outstanding Term 1 2026 invoices were found for this student{{ request('q') ? ' with that invoice number' : '' }}.</div>
+            @if(! $hasAnyOpenTermOneInvoice)
+                @php
+                    $advanceUrl = $queue === 'deferred'
+                        ? route('admin.bank-reconciliations.student-payment-allocation.deferred', ['account_id' => $account->id, 'page' => request('page', 1), 'selected_transaction' => $bankTransaction->id, 'student_id' => $student->id, 'invoice_id' => 'advance'])
+                        : route('admin.bank-reconciliations.student-payment-allocation', ['account_id' => $account->id, 'page' => request('page', 1), 'selected_transaction' => $bankTransaction->id, 'student_id' => $student->id, 'invoice_id' => 'advance']);
+                @endphp
+                <div class="border-t border-slate-800 bg-slate-950/60 p-5">
+                    @if($paidTermOneInvoices->isNotEmpty())
+                        <div class="mb-4 rounded-xl border border-emerald-800/70 bg-emerald-950/30 p-3.5 text-xs text-emerald-200">
+                            <p class="font-semibold">Term 1 2026 invoice already cleared ($0.00 balance)</p>
+                            <p class="mt-1 text-emerald-200/80">
+                                Paid invoice(s): {{ $paidTermOneInvoices->pluck('number')->implode(', ') }}. You can safely allocate this ${{ number_format((float) $bankTransaction->amount, 2) }} payment as a Student Advance Credit (Prepaid Fees) for future terms.
+                            </p>
+                        </div>
+                    @else
+                        <div class="mb-4 rounded-xl border border-amber-700/70 bg-amber-950/40 p-3.5 text-xs text-amber-200">
+                            <p class="font-semibold">No Term 1 2026 invoice exists for this student yet</p>
+                            <p class="mt-1 text-amber-200/80">
+                                If this student still owes Term 1 fees, create their invoice from Student Management first. Otherwise, if this is genuinely a prepayment, you can allocate it as Advance Credit below.
+                            </p>
+                        </div>
+                    @endif
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="text-xs text-slate-300">
+                            <div class="font-semibold text-white">Post as Student Advance Payment (Prepaid Fees)</div>
+                            <div class="mt-0.5 text-slate-400">Records ${{ number_format((float) $bankTransaction->amount, 2) }} as available advance credit with no invoice linked (Dr Bank / Cr Prepaid Fees).</div>
+                        </div>
+                        <a href="{{ $advanceUrl }}" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500">
+                            Select as Advance Payment (+ ${{ number_format((float) $bankTransaction->amount, 2) }} credit)
+                        </a>
+                    </div>
+                </div>
+            @endif
         @else
             <div class="divide-y divide-slate-800">
                 @foreach($invoices as $invoice)

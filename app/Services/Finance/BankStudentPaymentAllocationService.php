@@ -248,7 +248,20 @@ class BankStudentPaymentAllocationService
             ->orderBy('issued_at')->orderBy('id');
     }
 
-    public function post(BankTransaction $transaction, int $studentId, int $invoiceId, bool $referenceReviewed, int $userId): Payment
+    public function paidTermOneInvoicesQuery(int $schoolId, int $studentId)
+    {
+        return Invoice::query()
+            ->select(['id', 'school_id', 'student_id', 'number', 'academic_year', 'term', 'total_amount', 'balance', 'status', 'issued_at'])
+            ->where('school_id', $schoolId)
+            ->where('student_id', $studentId)
+            ->where('academic_year', '2026')
+            ->whereIn('term', self::TERM_ONE_VALUES)
+            ->whereNotIn('status', ['cancelled', 'void', 'deleted'])
+            ->where('balance', '<=', 0)
+            ->orderByDesc('issued_at')->orderByDesc('id');
+    }
+
+    public function post(BankTransaction $transaction, int $studentId, ?int $invoiceId, bool $referenceReviewed, int $userId): Payment
     {
         return DB::transaction(function () use ($transaction, $studentId, $invoiceId, $referenceReviewed, $userId) {
             $transaction = BankTransaction::where('school_id', $transaction->school_id)
@@ -267,14 +280,21 @@ class BankStudentPaymentAllocationService
             }
 
             $student = Student::where('school_id', $transaction->school_id)->findOrFail($studentId);
-            $invoice = Invoice::where('school_id', $transaction->school_id)
-                ->where('student_id', $student->id)->lockForUpdate()->findOrFail($invoiceId);
+            $invoice = null;
+            if ($invoiceId !== null) {
+                $invoice = Invoice::where('school_id', $transaction->school_id)
+                    ->where('student_id', $student->id)->lockForUpdate()->findOrFail($invoiceId);
 
-            if ((string) $invoice->academic_year !== '2026' || ! in_array($invoice->term, self::TERM_ONE_VALUES, true)) {
-                throw ValidationException::withMessages(['invoice' => 'Only the selected student’s Term 1 2026 invoice can be used.']);
-            }
-            if (in_array(strtolower((string) $invoice->status), ['cancelled', 'void', 'deleted'], true) || $this->cents($invoice->balance) <= 0) {
-                throw ValidationException::withMessages(['invoice' => 'The selected invoice is not open for payment.']);
+                if ((string) $invoice->academic_year !== '2026' || ! in_array($invoice->term, self::TERM_ONE_VALUES, true)) {
+                    throw ValidationException::withMessages(['invoice' => 'Only the selected student’s Term 1 2026 invoice can be used.']);
+                }
+                if (in_array(strtolower((string) $invoice->status), ['cancelled', 'void', 'deleted'], true) || $this->cents($invoice->balance) <= 0) {
+                    throw ValidationException::withMessages(['invoice' => 'The selected invoice is not open for payment.']);
+                }
+            } else {
+                if ($this->openTermOneInvoicesQuery((int) $transaction->school_id, (int) $student->id)->exists()) {
+                    throw ValidationException::withMessages(['invoice' => 'This student still has an open Term 1 2026 invoice. Select that invoice instead (any overpayment is automatically recorded as advance credit).']);
+                }
             }
 
             $period = app(AccountingPeriodService::class)->getPeriodForDate($transaction->transaction_date, (int) $transaction->school_id);
@@ -301,10 +321,70 @@ class BankStudentPaymentAllocationService
             }
 
             $amountCents = $this->cents($transaction->amount);
+            $amount = $amountCents / 100;
+
+            if ($invoice === null) {
+                $guardianId = $student->guardians()->orderByDesc('guardian_student.is_primary')->value('guardians.id');
+                $payment = Payment::create([
+                    'school_id' => $transaction->school_id,
+                    'student_id' => $student->id,
+                    'guardian_id' => $guardianId,
+                    'created_by' => $userId,
+                    'method' => 'bank',
+                    'account_id' => $account->id,
+                    'reference' => $reference !== '' ? $reference : null,
+                    'mopse_receipt_number' => null,
+                    'amount' => $amount,
+                    'paid_at' => $transaction->transaction_date,
+                    'status' => 'completed',
+                    'is_advance' => true,
+                    'advance_balance' => $amount,
+                ]);
+
+                $journal = app(AccountingService::class)->postAdvancePayment($payment, $account->id);
+                $bankEntry = $journal->entries->firstWhere('account_id', $account->id);
+                $cashbookTransaction = $bankEntry
+                    ? CashbookTransaction::where('school_id', $transaction->school_id)
+                        ->where('account_id', $account->id)
+                        ->where('journal_entry_id', $bankEntry->id)
+                        ->lockForUpdate()->first()
+                    : null;
+
+                if (! $cashbookTransaction) {
+                    throw ValidationException::withMessages(['cashbook' => 'The advance payment did not create its matching bank cashbook entry; all changes were rolled back.']);
+                }
+
+                app(BankReconciliationService::class)->createMatch($transaction, $cashbookTransaction, $amount, 'manual');
+
+                AuditLog::create([
+                    'school_id' => $transaction->school_id,
+                    'user_id' => $userId,
+                    'action' => 'student_bank_advance_payment_posted',
+                    'model_type' => Payment::class,
+                    'model_id' => $payment->id,
+                    'module' => 'finance',
+                    'new_values' => [
+                        'bank_transaction_id' => $transaction->id,
+                        'student_id' => $student->id,
+                        'invoice_id' => null,
+                        'amount' => $amount,
+                        'applied_amount' => 0.0,
+                        'overpayment_advance_balance' => $amount,
+                        'paid_at' => $transaction->transaction_date->toDateString(),
+                        'reference' => $reference !== '' ? $reference : null,
+                        'journal_batch_id' => $journal->id,
+                    ],
+                    'description' => 'Student advance bank payment accepted from imported bank transaction (Prepaid Fees, no invoice).',
+                    'ip_address' => request()->ip(),
+                    'user_agent' => request()->userAgent(),
+                ]);
+
+                return $payment->refresh();
+            }
+
             $invoiceBalanceCents = $this->cents($invoice->balance);
             $appliedCents = min($amountCents, $invoiceBalanceCents);
             $overpaymentCents = max(0, $amountCents - $appliedCents);
-            $amount = $amountCents / 100;
             $appliedAmount = $appliedCents / 100;
             $overpaymentAmount = $overpaymentCents / 100;
 

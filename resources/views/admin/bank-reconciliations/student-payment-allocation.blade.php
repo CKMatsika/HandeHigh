@@ -123,13 +123,21 @@
                             </div>
                             <div>
                                 <label class="text-xs text-slate-300">Selected Term 1 2026 invoice</label>
-                                <select class="invoice-select mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" name="items[{{ $transaction->id }}][invoice_id]" data-selected="{{ $invoice?->id }}">
+                                <select class="invoice-select mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" name="items[{{ $transaction->id }}][invoice_id]" data-selected="{{ !empty($review['advance_only']) ? 'advance' : $invoice?->id }}">
                                     <option value="">Choose invoice…</option>
-                                    @if($invoice)<option value="{{ $invoice->id }}" selected>{{ $invoice->number }} · balance ${{ number_format((float) $invoice->balance, 2) }}</option>@endif
+                                    @if(!empty($review['advance_only']))
+                                        <option value="advance" selected>Advance payment (Prepaid Fees · no invoice)</option>
+                                    @elseif($invoice)
+                                        <option value="{{ $invoice->id }}" selected>{{ $invoice->number }} · balance ${{ number_format((float) $invoice->balance, 2) }}</option>
+                                    @endif
                                 </select>
                                 <a href="#" class="invoice-picker-link mt-2 inline-flex rounded-lg border border-indigo-700 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-950" data-url="{{ route('admin.bank-reconciliations.student-payment-allocation.invoice-picker', ['transaction' => $transaction->id]) }}" data-account="{{ $account->id }}" data-page="{{ $transactions->currentPage() }}" data-queue="{{ $deferredMode ? 'deferred' : 'active' }}">Find this student’s invoice manually</a>
                                 <p class="invoice-status mt-1 text-xs text-slate-400" aria-live="polite">Choose the student, then open the invoice finder to review and select their invoice.</p>
-                                @if($invoice && ($review['overpayment_amount'] ?? 0) > 0)
+                                @if(!empty($review['advance_only']))
+                                    <p class="mt-2 rounded-lg border border-indigo-700/70 bg-indigo-950/40 px-2.5 py-2 text-xs text-indigo-200">
+                                        Advance payment: Full ${{ number_format((float) $transaction->amount, 2) }} will be recorded as student advance credit (Prepaid Fees) with no invoice linked.
+                                    </p>
+                                @elseif($invoice && ($review['overpayment_amount'] ?? 0) > 0)
                                     <p class="mt-2 rounded-lg border border-amber-700/70 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-200">
                                         Overpayment split: ${{ number_format((float) ($review['applied_amount'] ?? 0), 2) }} clears {{ $invoice->number }} + ${{ number_format((float) $review['overpayment_amount'], 2) }} will be recorded as student advance credit (Prepaid Fees).
                                     </p>

@@ -78,31 +78,46 @@ class BankStudentPaymentAllocationController extends Controller
 
             $selectedLineId = (int) $request->query('selected_transaction', 0);
             $selectedStudentId = (int) $request->query('student_id', 0);
-            $selectedInvoiceId = (int) $request->query('invoice_id', 0);
+            $rawSelectedInvoice = (string) $request->query('invoice_id', '');
+            $selectedInvoiceId = ctype_digit($rawSelectedInvoice) ? (int) $rawSelectedInvoice : 0;
+            $selectedAdvanceOnly = $rawSelectedInvoice === 'advance';
             $selectedLine = $selectedLineId ? $transactions->getCollection()->firstWhere('id', $selectedLineId) : null;
-            if ($selectedLine && $selectedStudentId && $selectedInvoiceId) {
+            if ($selectedLine && $selectedStudentId && ($selectedInvoiceId || $selectedAdvanceOnly)) {
                 $manualStudent = Student::query()->where('school_id', $school->id)
                     ->select(['id', 'school_id', 'first_name', 'last_name', 'other_names', 'admission_number', 'registration_number'])
                     ->find($selectedStudentId);
-                $manualInvoice = $manualStudent
-                    ? $this->allocationService->openTermOneInvoicesQuery($school->id, $manualStudent->id)->whereKey($selectedInvoiceId)->first()
-                    : null;
 
-                if ($manualStudent && $manualInvoice) {
+                if ($manualStudent && $selectedAdvanceOnly && $this->allocationService->openTermOneInvoicesQuery($school->id, $manualStudent->id)->doesntExist()) {
                     $review = $selectedLine->allocation_review;
-                    $paymentCents = (int) round((float) $selectedLine->amount * 100);
-                    $balanceCents = (int) round((float) $manualInvoice->balance * 100);
-                    $appliedCents = min($paymentCents, $balanceCents);
-                    $overpaymentCents = max(0, $paymentCents - $appliedCents);
                     $review['candidates'] = $review['candidates']->push($manualStudent)->unique('id')->values();
                     $review['student'] = $manualStudent;
-                    $review['invoice'] = $manualInvoice;
-                    $review['match_basis'] = 'Manually selected in the invoice finder';
+                    $review['invoice'] = null;
+                    $review['advance_only'] = true;
+                    $review['match_basis'] = 'Manually selected as Advance Payment (Prepaid Fees)';
                     $review['reason'] = null;
-                    $review['applied_amount'] = $appliedCents / 100;
-                    $review['overpayment_amount'] = $overpaymentCents / 100;
+                    $review['applied_amount'] = 0.0;
+                    $review['overpayment_amount'] = round((float) $selectedLine->amount, 2);
                     $review['ready'] = true;
                     $selectedLine->allocation_review = $review;
+                } elseif ($manualStudent && $selectedInvoiceId) {
+                    $manualInvoice = $this->allocationService->openTermOneInvoicesQuery($school->id, $manualStudent->id)->whereKey($selectedInvoiceId)->first();
+                    if ($manualInvoice) {
+                        $review = $selectedLine->allocation_review;
+                        $paymentCents = (int) round((float) $selectedLine->amount * 100);
+                        $balanceCents = (int) round((float) $manualInvoice->balance * 100);
+                        $appliedCents = min($paymentCents, $balanceCents);
+                        $overpaymentCents = max(0, $paymentCents - $appliedCents);
+                        $review['candidates'] = $review['candidates']->push($manualStudent)->unique('id')->values();
+                        $review['student'] = $manualStudent;
+                        $review['invoice'] = $manualInvoice;
+                        $review['advance_only'] = false;
+                        $review['match_basis'] = 'Manually selected in the invoice finder';
+                        $review['reason'] = null;
+                        $review['applied_amount'] = $appliedCents / 100;
+                        $review['overpayment_amount'] = $overpaymentCents / 100;
+                        $review['ready'] = true;
+                        $selectedLine->allocation_review = $review;
+                    }
                 }
             }
         }
@@ -141,14 +156,18 @@ class BankStudentPaymentAllocationController extends Controller
             ->select(['id', 'school_id', 'first_name', 'last_name', 'other_names', 'admission_number', 'registration_number'])
             ->findOrFail($validated['student_id']);
         $invoicesQuery = $this->allocationService->openTermOneInvoicesQuery($school->id, $student->id);
+        $hasAnyOpenTermOneInvoice = (clone $invoicesQuery)->exists();
         if (filled($validated['q'] ?? null)) {
             $search = '%' . addcslashes(trim($validated['q']), '%_\\') . '%';
             $invoicesQuery->where('number', 'like', $search);
         }
         $invoices = $invoicesQuery->paginate(20, ['*'], 'invoice_page')->withQueryString();
+        $paidTermOneInvoices = $hasAnyOpenTermOneInvoice
+            ? collect()
+            : $this->allocationService->paidTermOneInvoicesQuery($school->id, $student->id)->limit(5)->get();
 
         $queue = $validated['queue'] ?? 'active';
-        return view('admin.bank-reconciliations.student-payment-invoice-picker', compact('account', 'bankTransaction', 'student', 'invoices', 'queue'));
+        return view('admin.bank-reconciliations.student-payment-invoice-picker', compact('account', 'bankTransaction', 'student', 'invoices', 'queue', 'hasAnyOpenTermOneInvoice', 'paidTermOneInvoices'));
     }
 
     public function deferStudent(Request $request)
@@ -236,16 +255,21 @@ class BankStudentPaymentAllocationController extends Controller
                     ->where('account_id', $validated['account_id'])->findOrFail($id);
                 $item = Validator::make((array) $request->input('items.' . $id, []), [
                     'student_id' => ['required', 'integer'],
-                    'invoice_id' => ['required', 'integer'],
+                    'invoice_id' => ['required', function ($attribute, $value, $fail) {
+                        if ($value !== 'advance' && ! ctype_digit((string) $value)) {
+                            $fail('Select a Term 1 2026 invoice or Advance Payment.');
+                        }
+                    }],
                     // Unchecked checkboxes are omitted from the request. Validate confirmation only
                     // when the selected row actually submits the field; the service enforces it
                     // for blank/repeated source references.
                     'confirm_reference_review' => ['sometimes', 'accepted'],
                 ])->validate();
+                $invoiceId = $item['invoice_id'] === 'advance' ? null : (int) $item['invoice_id'];
                 $payment = $this->allocationService->post(
                     $transaction,
                     (int) $item['student_id'],
-                    (int) $item['invoice_id'],
+                    $invoiceId,
                     (bool) ($item['confirm_reference_review'] ?? false),
                     (int) $user->id
                 );
