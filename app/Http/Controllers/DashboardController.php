@@ -77,9 +77,45 @@ class DashboardController extends Controller
                 $data['outstanding_balance'] = Invoice::where('school_id', $school->id)
                     ->sum('balance');
                 
-                // Expenditure Metrics
-                $data['expenditure_total'] = Bill::where('school_id', $school->id)
+                // Expenditure Metrics (Bills + Direct Cashbook Expenses, excluding transfers, reversals & bill payments)
+                $billsExpenditure = (float) Bill::where('school_id', $school->id)
+                    ->where(function ($q) {
+                        $q->whereNull('status')
+                          ->orWhere('status', '!=', 'cancelled');
+                    })
                     ->sum('total_amount');
+
+                $cashbookExpenditure = (float) Cashbook::where('school_id', $school->id)
+                    ->where('transaction_type', 'expense')
+                    ->whereNull('reversed_at')
+                    ->where(function ($q) {
+                        $q->whereNull('status')
+                          ->orWhereNotIn('status', ['reversed', 'cancelled', 'void']);
+                    })
+                    ->where(function ($q) {
+                        $q->whereNull('category')
+                          ->orWhereNotIn('category', ['transfer', 'reversal', 'opening_balance']);
+                    })
+                    ->where(function ($q) {
+                        $q->whereNull('classification')
+                          ->orWhereNotIn('classification', ['bank_transfer', 'supplier_payment', 'refund', 'clearing', 'opening_balance']);
+                    })
+                    ->where(function ($q) {
+                        $q->whereNull('reference_number')
+                          ->orWhere('reference_number', 'not like', 'BPAY-%');
+                    })
+                    ->where(function ($q) {
+                        $q->whereNull('description')
+                          ->orWhere(function ($d) {
+                              $d->where('description', 'not like', 'Supplier payment - %')
+                                ->where('description', 'not like', 'REVERSAL:%');
+                          });
+                    })
+                    ->sum('amount');
+
+                $data['bills_expenditure_total'] = $billsExpenditure;
+                $data['cashbook_expenditure_total'] = $cashbookExpenditure;
+                $data['expenditure_total'] = $billsExpenditure + $cashbookExpenditure;
                 $data['outstanding_to_be_paid'] = Bill::where('school_id', $school->id)
                     ->where('status', 'pending')
                     ->sum('balance');

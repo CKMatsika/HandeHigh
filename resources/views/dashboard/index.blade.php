@@ -119,10 +119,12 @@
                             </div>
                         </a>
 
-                        <a href="{{ route('admin.bills.index') }}" class="group rounded-xl border border-slate-800 bg-gradient-to-br from-orange-500/20 via-slate-900 to-slate-950 px-4 py-4 block transition-all duration-200 hover:border-orange-500 hover:bg-gradient-to-br hover:from-orange-500/30 hover:via-slate-800 hover:to-slate-950 hover:shadow-lg hover:shadow-orange-500/10">
+                        <a href="{{ ($bills_expenditure_total ?? 0) == 0 && ($cashbook_expenditure_total ?? 0) > 0 ? route('admin.cashbook.index', ['transaction_type' => 'expense']) : route('admin.bills.index') }}" class="group rounded-xl border border-slate-800 bg-gradient-to-br from-orange-500/20 via-slate-900 to-slate-950 px-4 py-4 block transition-all duration-200 hover:border-orange-500 hover:bg-gradient-to-br hover:from-orange-500/30 hover:via-slate-800 hover:to-slate-950 hover:shadow-lg hover:shadow-orange-500/10">
                             <div class="text-[11px] uppercase tracking-[0.18em] text-slate-400 mb-2">Expenditure Total</div>
                             <div class="text-2xl font-bold text-orange-500 group-hover:text-orange-400 transition-colors">${{ number_format($expenditure_total, 2) }}</div>
-                            <p class="mt-1 text-xs text-slate-400">Total bills/expenses</p>
+                            <p class="mt-1 text-xs text-slate-400">
+                                Bills: ${{ number_format($bills_expenditure_total ?? 0, 2) }} · Cashbook: ${{ number_format($cashbook_expenditure_total ?? 0, 2) }}
+                            </p>
                             <div class="mt-2 text-xs text-orange-400 opacity-0 group-hover:opacity-100 transition-opacity">
                                 → Click to view expenditures
                             </div>
