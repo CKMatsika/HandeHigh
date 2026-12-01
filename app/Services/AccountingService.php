@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\Log;
 
 class AccountingService
 {
+    private ?\App\Services\Finance\FinancialAccountResolver $financialAccountResolver = null;
+    private ?\App\Services\Finance\FeeRevenueAccountResolver $feeRevenueResolver = null;
+
     /**
      * Create a journal batch with entries
      *
@@ -251,7 +254,11 @@ class AccountingService
      */
     public function postInvoice($invoice): JournalBatch
     {
-        if (\Illuminate\Support\Facades\Schema::hasTable('sponsor_claims')) {
+        static $hasSponsorClaimsTable = null;
+        if ($hasSponsorClaimsTable === null) {
+            $hasSponsorClaimsTable = \Illuminate\Support\Facades\Schema::hasTable('sponsor_claims');
+        }
+        if ($hasSponsorClaimsTable) {
             $openingClaim=$invoice->sponsorClaims()->where('opening_inclusion','student_control')->whereNotNull('opening_journal_batch_id')->first();
             if($openingClaim){return JournalBatch::where('school_id',$invoice->school_id)->findOrFail($openingClaim->opening_journal_batch_id);}
         }
@@ -279,10 +286,12 @@ class AccountingService
             }
         }
 
-        // Accounts Receivable Account resolved dynamically via FinancialAccountResolver
-        $feesReceivableAccount = app(\App\Services\Finance\FinancialAccountResolver::class)->getReceivableAccount($school);
+        // Accounts Receivable Account resolved dynamically via FinancialAccountResolver (reused across batch)
+        $this->financialAccountResolver ??= app(\App\Services\Finance\FinancialAccountResolver::class);
+        $this->feeRevenueResolver ??= app(\App\Services\Finance\FeeRevenueAccountResolver::class);
 
-        $resolver = app(\App\Services\Finance\FeeRevenueAccountResolver::class);
+        $feesReceivableAccount = $this->financialAccountResolver->getReceivableAccount($school);
+        $resolver = $this->feeRevenueResolver;
         $creditEntries = [];
         $totalItemizedCredits = 0.0;
 

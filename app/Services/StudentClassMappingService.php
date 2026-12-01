@@ -11,6 +11,7 @@ use App\Models\SchoolClass;
 class StudentClassMappingService
 {
     private array $resolvedClassCache = [];
+    private array $schoolClassesCache = [];
 
     public function resolveClass(
         int $schoolId,
@@ -22,18 +23,27 @@ class StudentClassMappingService
             return null;
         }
 
-        $cacheKey = implode('|', [$schoolId, mb_strtolower(trim($className)), trim((string) $grade), trim((string) $academicYear)]);
+        $normalizedName = mb_strtolower(trim($className));
+        $cacheKey = implode('|', [$schoolId, $normalizedName, trim((string) $grade), trim((string) $academicYear)]);
         if (array_key_exists($cacheKey, $this->resolvedClassCache)) {
             return $this->resolvedClassCache[$cacheKey];
         }
 
-        $classes = SchoolClass::where('school_id', $schoolId)
-            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower(trim($className))])
-            ->when($academicYear, fn ($query) => $query->where(function ($yearQuery) use ($academicYear) {
-                $yearQuery->where('academic_year', $academicYear)->orWhereNull('academic_year');
-            }))
-            ->orderByDesc('academic_year')
-            ->get();
+        if (! array_key_exists($schoolId, $this->schoolClassesCache)) {
+            $this->schoolClassesCache[$schoolId] = SchoolClass::where('school_id', $schoolId)
+                ->orderByDesc('academic_year')
+                ->get();
+        }
+
+        $classes = $this->schoolClassesCache[$schoolId]->filter(function (SchoolClass $class) use ($normalizedName, $academicYear) {
+            if (mb_strtolower(trim((string) $class->name)) !== $normalizedName) {
+                return false;
+            }
+            if ($academicYear !== null && $academicYear !== '') {
+                return (string) $class->academic_year === (string) $academicYear || $class->academic_year === null;
+            }
+            return true;
+        })->values();
 
         if ($classes->isEmpty()) {
             return $this->resolvedClassCache[$cacheKey] = null;

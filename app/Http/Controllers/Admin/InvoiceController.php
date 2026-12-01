@@ -1449,9 +1449,9 @@ class InvoiceController extends Controller
         $includeBoarding = $request->boolean('include_boarding', true);
         $includeTransport = $request->boolean('include_transport', true);
         $includeOptional = $request->boolean('include_optional_fees', false);
-        $batchLimit = (int) ($validated['batch_limit'] ?? 12);
+        $batchLimit = (int) ($validated['batch_limit'] ?? 40);
         $startedAt = microtime(true);
-        $maxSecondsPerRequest = 11.0;
+        $maxSecondsPerRequest = 13.0;
 
         $preview = $this->buildAutoGenerateCohort(
             $school,
@@ -1463,6 +1463,7 @@ class InvoiceController extends Controller
             $includeBoarding,
             $includeTransport,
             $includeOptional,
+            $batchLimit,
         );
 
         if ($preview['fee_structures']->isEmpty()) {
@@ -1489,7 +1490,7 @@ class InvoiceController extends Controller
         }
 
         $readyRows = $preview['ready_rows'];
-        $totalReadyBefore = count($readyRows);
+        $totalReadyBefore = (int) ($preview['summary']['total_eligible_before_cap'] ?? count($readyRows));
         if ($totalReadyBefore === 0) {
             if ($request->expectsJson()) {
                 return response()->json([
@@ -1698,6 +1699,7 @@ class InvoiceController extends Controller
         bool $includeBoarding,
         bool $includeTransport,
         bool $includeOptional,
+        ?int $stopAfterReady = null,
     ): array {
         $classMapping = app(\App\Services\StudentClassMappingService::class);
 
@@ -1738,6 +1740,7 @@ class InvoiceController extends Controller
         $readyBoarders = 0;
         $readyDay = 0;
         $estimatedBatchTotal = 0.0;
+        $totalEligibleBeforeCap = 0;
 
         if ($cohortMode === 'prior_term_paid') {
             $sourceTermVars = $this->getTermVariations($sourceTerm);
@@ -1794,6 +1797,17 @@ class InvoiceController extends Controller
                     ]);
 
             foreach ($students as $student) {
+                $stats = $sourceStatsByStudent[$student->id];
+                if ($stats['paid_total'] > 0.005 && ! $existingTargetInvoices->has($student->id)) {
+                    $totalEligibleBeforeCap++;
+                }
+            }
+
+            foreach ($students as $student) {
+                if ($stopAfterReady !== null && count($readyRows) >= $stopAfterReady) {
+                    break;
+                }
+
                 $stats = $sourceStatsByStudent[$student->id];
                 $enrollment = $activeEnrollmentsByStudent->get($student->id);
                 $isBoarder = $enrollment ? ($enrollment->isBoarder() || (bool) $student->is_boarding) : (bool) $student->is_boarding;
@@ -1897,6 +1911,16 @@ class InvoiceController extends Controller
                     ]);
 
             foreach ($students as $student) {
+                if ($activeEnrollmentsByStudent->has($student->id) && ! $existingTargetInvoices->has($student->id)) {
+                    $totalEligibleBeforeCap++;
+                }
+            }
+
+            foreach ($students as $student) {
+                if ($stopAfterReady !== null && count($readyRows) >= $stopAfterReady) {
+                    break;
+                }
+
                 $enrollment = $activeEnrollmentsByStudent->get($student->id);
                 if (! $enrollment) {
                     continue;
@@ -1983,6 +2007,7 @@ class InvoiceController extends Controller
             'missing_fee_rows' => $missingFeeRows,
             'summary' => [
                 'ready_count' => count($readyRows),
+                'total_eligible_before_cap' => $stopAfterReady !== null ? $totalEligibleBeforeCap : count($readyRows),
                 'ready_boarders' => $readyBoarders,
                 'ready_day' => $readyDay,
                 'already_invoiced_count' => count($alreadyInvoicedRows),

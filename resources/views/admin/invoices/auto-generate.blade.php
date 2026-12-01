@@ -263,7 +263,7 @@
                 <input type="hidden" name="include_boarding" value="{{ $includeBoarding ? '1' : '0' }}">
                 <input type="hidden" name="include_transport" value="{{ $includeTransport ? '1' : '0' }}">
                 <input type="hidden" name="include_optional_fees" value="{{ $includeOptional ? '1' : '0' }}">
-                <input type="hidden" name="batch_limit" value="12">
+                <input type="hidden" name="batch_limit" value="40">
 
                 <button id="auto-generate-submit-btn" type="submit"
                         {{ $summary['ready_count'] === 0 || $feeStructures->isEmpty() ? 'disabled' : '' }}
@@ -287,7 +287,7 @@
                 <div id="auto-generate-progress-bar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
             </div>
             <div id="auto-generate-progress-note" class="text-[11px] text-slate-400">
-                Processing safely in small time-boxed batches (up to 12 invoices / 11s per request) so the server never times out. Please keep this tab open until complete.
+                Processing safely in optimized batches of up to 40 invoices per request so the server never times out. Please keep this tab open until complete.
             </div>
             <div id="auto-generate-progress-errors" class="hidden rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"></div>
         </div>
