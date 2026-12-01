@@ -1438,6 +1438,8 @@ class InvoiceController extends Controller
             'include_transport' => ['nullable', 'boolean'],
             'include_optional_fees' => ['nullable', 'boolean'],
             'batch_limit' => ['nullable', 'integer', 'min:1', 'max:150'],
+            'student_ids' => ['nullable', 'array', 'max:100'],
+            'student_ids.*' => ['integer'],
         ]);
 
         $cohortMode = $validated['cohort_mode'] ?? 'prior_term_paid';
@@ -1449,93 +1451,195 @@ class InvoiceController extends Controller
         $includeBoarding = $request->boolean('include_boarding', true);
         $includeTransport = $request->boolean('include_transport', true);
         $includeOptional = $request->boolean('include_optional_fees', false);
-        $batchLimit = (int) ($validated['batch_limit'] ?? 40);
+        $batchLimit = (int) ($validated['batch_limit'] ?? 25);
         $startedAt = microtime(true);
-        $maxSecondsPerRequest = 13.0;
+        $maxSecondsPerRequest = 12.0;
 
-        $preview = $this->buildAutoGenerateCohort(
-            $school,
-            $cohortMode,
-            $targetYear,
-            $targetTerm,
-            $sourceYear,
-            $sourceTerm,
-            $includeBoarding,
-            $includeTransport,
-            $includeOptional,
-            $batchLimit,
-        );
+        $requestedStudentIds = array_values(array_unique(array_map('intval', (array) ($validated['student_ids'] ?? []))));
 
-        if ($preview['fee_structures']->isEmpty()) {
-            $errMsg = "No Fee Structures are configured for {$targetYear} {$targetTerm}. Please add Day/Boarding fee structures under Finance → Fee Structure first.";
-            if ($request->expectsJson()) {
+        if (! empty($requestedStudentIds)) {
+            // Fast targeted chunk path: skip full-school Term 1 invoice & allocation scan completely.
+            $feeStructures = FeeStructure::where('school_id', $school->id)
+                ->where('academic_year', $targetYear)
+                ->where('term', $targetTerm)
+                ->orderBy('residency_type')
+                ->orderBy('allocation_priority')
+                ->orderBy('category')
+                ->orderBy('code')
+                ->get();
+
+            if ($feeStructures->isEmpty()) {
+                $errMsg = "No Fee Structures are configured for {$targetYear} {$targetTerm}. Please add Day/Boarding fee structures under Finance → Fee Structure first.";
                 return response()->json(['message' => $errMsg], 422);
             }
 
-            return redirect()
-                ->route('admin.invoices.auto-generate', [
-                    'preview' => 1,
-                    'cohort_mode' => $cohortMode,
-                    'target_academic_year' => $targetYear,
-                    'target_term' => $targetTerm,
-                    'source_academic_year' => $sourceYear,
-                    'source_term' => $sourceTerm,
-                    'generation_date' => $validated['generation_date'],
-                    'due_date' => $validated['due_date'] ?? '',
-                    'include_boarding' => $includeBoarding ? 1 : 0,
-                    'include_transport' => $includeTransport ? 1 : 0,
-                    'include_optional_fees' => $includeOptional ? 1 : 0,
+            $classMapping = app(\App\Services\StudentClassMappingService::class);
+            $studentsById = Student::where('school_id', $school->id)
+                ->where('status', 'active')
+                ->whereIn('id', $requestedStudentIds)
+                ->get([
+                    'id', 'school_id', 'first_name', 'last_name', 'admission_number',
+                    'grade', 'class_name', 'is_boarding', 'has_transport', 'status',
                 ])
-                ->withErrors(['target_term' => $errMsg]);
-        }
+                ->keyBy('id');
 
-        $readyRows = $preview['ready_rows'];
-        $totalReadyBefore = (int) ($preview['summary']['total_eligible_before_cap'] ?? count($readyRows));
-        if ($totalReadyBefore === 0) {
-            if ($request->expectsJson()) {
-                return response()->json([
-                    'created' => 0,
-                    'skipped' => 0,
-                    'remaining' => 0,
-                    'batch_amount' => 0.0,
-                    'errors' => [],
-                    'redirect_url' => route('admin.invoices.index', ['academic_year' => $targetYear, 'term' => $targetTerm]),
-                ]);
+            $enrollmentsByStudent = Enrollment::with(['class:id,school_id,grade,name'])
+                ->where('school_id', $school->id)
+                ->where('status', 'active')
+                ->whereIn('student_id', $requestedStudentIds)
+                ->orderByDesc('id')
+                ->get([
+                    'id', 'school_id', 'student_id', 'class_id', 'academic_year', 'term',
+                    'grade', 'class_name', 'is_boarding', 'has_transport', 'student_type', 'status',
+                ])
+                ->unique('student_id')
+                ->keyBy('student_id');
+
+            $existingTargetStudentIds = Invoice::where('school_id', $school->id)
+                ->where('academic_year', $targetYear)
+                ->where('term', $targetTerm)
+                ->where('status', '!=', 'cancelled')
+                ->whereIn('student_id', $requestedStudentIds)
+                ->pluck('student_id')
+                ->flip();
+
+            $chunkRows = [];
+            $preSkippedIds = [];
+            foreach ($requestedStudentIds as $sid) {
+                $student = $studentsById->get($sid);
+                if (! $student || $existingTargetStudentIds->has($sid)) {
+                    $preSkippedIds[] = $sid;
+                    continue;
+                }
+
+                $enrollment = $enrollmentsByStudent->get($sid);
+                $isBoarder = $enrollment ? ($enrollment->isBoarder() || (bool) $student->is_boarding) : (bool) $student->is_boarding;
+                $hasTransport = $enrollment ? ((bool) $enrollment->has_transport || (bool) $student->has_transport) : (bool) $student->has_transport;
+                $studentGrade = $enrollment?->class?->grade
+                    ?: $classMapping->canonicalGrade(
+                        $school->id,
+                        $enrollment?->grade ?: $student->getRawOriginal('grade'),
+                        $enrollment?->class_name ?: $student->class_name,
+                        $targetYear,
+                    );
+                $studentClassName = $enrollment?->class?->name ?: $enrollment?->class_name ?: $student->class_name;
+
+                $applicableFees = $this->feeSelectionService->select(
+                    $feeStructures,
+                    $studentGrade,
+                    $isBoarder,
+                    $hasTransport,
+                    $includeOptional,
+                    null,
+                    $includeBoarding,
+                    $includeTransport,
+                    true,
+                    $studentClassName,
+                );
+
+                if ($applicableFees->isEmpty()) {
+                    $preSkippedIds[] = $sid;
+                    continue;
+                }
+
+                $chunkRows[] = [
+                    'student' => $student,
+                    'enrollment' => $enrollment,
+                    'applicable_fees' => $applicableFees,
+                ];
             }
 
-            return redirect()
-                ->route('admin.invoices.auto-generate', [
-                    'preview' => 1,
-                    'cohort_mode' => $cohortMode,
-                    'target_academic_year' => $targetYear,
-                    'target_term' => $targetTerm,
-                    'source_academic_year' => $sourceYear,
-                    'source_term' => $sourceTerm,
-                    'generation_date' => $validated['generation_date'],
-                    'due_date' => $validated['due_date'] ?? '',
-                    'include_boarding' => $includeBoarding ? 1 : 0,
-                    'include_transport' => $includeTransport ? 1 : 0,
-                    'include_optional_fees' => $includeOptional ? 1 : 0,
-                ])
-                ->with('status', 'No eligible students are waiting to be invoiced for ' . $targetYear . ' ' . $targetTerm . '.');
+            $totalReadyBefore = count($chunkRows);
+        } else {
+            $preview = $this->buildAutoGenerateCohort(
+                $school,
+                $cohortMode,
+                $targetYear,
+                $targetTerm,
+                $sourceYear,
+                $sourceTerm,
+                $includeBoarding,
+                $includeTransport,
+                $includeOptional,
+                $batchLimit,
+            );
+
+            if ($preview['fee_structures']->isEmpty()) {
+                $errMsg = "No Fee Structures are configured for {$targetYear} {$targetTerm}. Please add Day/Boarding fee structures under Finance → Fee Structure first.";
+                if ($request->expectsJson()) {
+                    return response()->json(['message' => $errMsg], 422);
+                }
+
+                return redirect()
+                    ->route('admin.invoices.auto-generate', [
+                        'preview' => 1,
+                        'cohort_mode' => $cohortMode,
+                        'target_academic_year' => $targetYear,
+                        'target_term' => $targetTerm,
+                        'source_academic_year' => $sourceYear,
+                        'source_term' => $sourceTerm,
+                        'generation_date' => $validated['generation_date'],
+                        'due_date' => $validated['due_date'] ?? '',
+                        'include_boarding' => $includeBoarding ? 1 : 0,
+                        'include_transport' => $includeTransport ? 1 : 0,
+                        'include_optional_fees' => $includeOptional ? 1 : 0,
+                    ])
+                    ->withErrors(['target_term' => $errMsg]);
+            }
+
+            $readyRows = $preview['ready_rows'];
+            $totalReadyBefore = (int) ($preview['summary']['total_eligible_before_cap'] ?? count($readyRows));
+            if ($totalReadyBefore === 0) {
+                if ($request->expectsJson()) {
+                    return response()->json([
+                        'created' => 0,
+                        'skipped' => 0,
+                        'remaining' => 0,
+                        'processed_student_ids' => [],
+                        'batch_amount' => 0.0,
+                        'errors' => [],
+                        'redirect_url' => route('admin.invoices.index', ['academic_year' => $targetYear, 'term' => $targetTerm]),
+                    ]);
+                }
+
+                return redirect()
+                    ->route('admin.invoices.auto-generate', [
+                        'preview' => 1,
+                        'cohort_mode' => $cohortMode,
+                        'target_academic_year' => $targetYear,
+                        'target_term' => $targetTerm,
+                        'source_academic_year' => $sourceYear,
+                        'source_term' => $sourceTerm,
+                        'generation_date' => $validated['generation_date'],
+                        'due_date' => $validated['due_date'] ?? '',
+                        'include_boarding' => $includeBoarding ? 1 : 0,
+                        'include_transport' => $includeTransport ? 1 : 0,
+                        'include_optional_fees' => $includeOptional ? 1 : 0,
+                    ])
+                    ->with('status', 'No eligible students are waiting to be invoiced for ' . $targetYear . ' ' . $targetTerm . '.');
+            }
+
+            $chunkRows = array_slice($readyRows, 0, $batchLimit);
+            $preSkippedIds = [];
         }
 
-        // Process a bounded chunk per HTTP request so we never hit Laravel Cloud's 20s gateway timeout.
-        $chunkRows = array_slice($readyRows, 0, $batchLimit);
         $chunkStudentIds = array_map(fn ($r) => (int) $r['student']->id, $chunkRows);
 
         // Pre-fetch primary guardian_id for all students in this chunk in 1 query
-        $primaryGuardiansByStudent = DB::table('guardian_student')
-            ->whereIn('student_id', $chunkStudentIds)
-            ->orderByDesc('is_primary')
-            ->orderBy('id')
-            ->get(['student_id', 'guardian_id'])
-            ->unique('student_id')
-            ->pluck('guardian_id', 'student_id');
+        $primaryGuardiansByStudent = empty($chunkStudentIds)
+            ? collect()
+            : DB::table('guardian_student')
+                ->whereIn('student_id', $chunkStudentIds)
+                ->orderByDesc('is_primary')
+                ->orderBy('id')
+                ->get(['student_id', 'guardian_id'])
+                ->unique('student_id')
+                ->pluck('guardian_id', 'student_id');
 
         $createdCount = 0;
-        $skippedCount = 0;
+        $skippedCount = count($preSkippedIds);
         $processedInChunk = 0;
+        $processedStudentIds = $preSkippedIds;
         $totalGeneratedAmount = 0.0;
         $errors = [];
 
@@ -1577,23 +1681,33 @@ class InvoiceController extends Controller
                         return;
                     }
 
-                    $invoiceNumber = Invoice::generateNextNumber($school->id, $targetYear);
-
-                    $invoice = Invoice::create([
-                        'school_id' => $school->id,
-                        'student_id' => $student->id,
-                        'guardian_id' => $guardianId,
-                        'enrollment_id' => $enrollment?->id,
-                        'number' => $invoiceNumber,
-                        'type' => 'fees',
-                        'academic_year' => $targetYear,
-                        'term' => $targetTerm,
-                        'total_amount' => 0,
-                        'balance' => 0,
-                        'issued_at' => $validated['generation_date'],
-                        'due_date' => $validated['due_date'] ?? null,
-                        'status' => 'unpaid',
-                    ]);
+                    $invoice = null;
+                    for ($invAttempt = 1; $invAttempt <= 5; $invAttempt++) {
+                        $invoiceNumber = Invoice::generateNextNumber($school->id, $targetYear);
+                        try {
+                            $invoice = Invoice::create([
+                                'school_id' => $school->id,
+                                'student_id' => $student->id,
+                                'guardian_id' => $guardianId,
+                                'enrollment_id' => $enrollment?->id,
+                                'number' => $invoiceNumber,
+                                'type' => 'fees',
+                                'academic_year' => $targetYear,
+                                'term' => $targetTerm,
+                                'total_amount' => 0,
+                                'balance' => 0,
+                                'issued_at' => $validated['generation_date'],
+                                'due_date' => $validated['due_date'] ?? null,
+                                'status' => 'unpaid',
+                            ]);
+                            break;
+                        } catch (\Illuminate\Database\QueryException $qe) {
+                            $isDupInv = (string) $qe->getCode() === '23000' && str_contains($qe->getMessage(), 'number');
+                            if (! $isDupInv || $invAttempt === 5) {
+                                throw $qe;
+                            }
+                        }
+                    }
 
                     $totalAmount = 0.0;
                     foreach ($applicableFees as $feeStructure) {
@@ -1626,9 +1740,12 @@ class InvoiceController extends Controller
                     $createdCount++;
                     $totalGeneratedAmount += $totalAmount;
                 });
+
+                $processedStudentIds[] = (int) $student->id;
             } catch (\Throwable $e) {
                 Log::error('Auto invoice generation failed for student ' . $student->id . ': ' . $e->getMessage());
                 $errors[] = "{$student->first_name} {$student->last_name}: " . $e->getMessage();
+                $processedStudentIds[] = (int) $student->id;
             }
         }
 
@@ -1639,6 +1756,7 @@ class InvoiceController extends Controller
                 'created' => $createdCount,
                 'skipped' => $skippedCount,
                 'remaining' => $remaining,
+                'processed_student_ids' => $processedStudentIds,
                 'batch_amount' => round($totalGeneratedAmount, 2),
                 'errors' => array_slice($errors, 0, 10),
                 'redirect_url' => route('admin.invoices.index', ['academic_year' => $targetYear, 'term' => $targetTerm]),

@@ -233,8 +233,7 @@ class AccountingService
     {
         $year = date('Y');
         $latestBatchNumber = JournalBatch::where('batch_number', 'like', "JB-{$year}-%")
-            ->orderByRaw('LENGTH(batch_number) DESC, batch_number DESC')
-            ->lockForUpdate()
+            ->orderByDesc('id')
             ->value('batch_number');
         $sequence = 1;
 

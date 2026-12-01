@@ -263,7 +263,7 @@
                 <input type="hidden" name="include_boarding" value="{{ $includeBoarding ? '1' : '0' }}">
                 <input type="hidden" name="include_transport" value="{{ $includeTransport ? '1' : '0' }}">
                 <input type="hidden" name="include_optional_fees" value="{{ $includeOptional ? '1' : '0' }}">
-                <input type="hidden" name="batch_limit" value="40">
+                <input type="hidden" name="batch_limit" value="25">
 
                 <button id="auto-generate-submit-btn" type="submit"
                         {{ $summary['ready_count'] === 0 || $feeStructures->isEmpty() ? 'disabled' : '' }}
@@ -287,7 +287,7 @@
                 <div id="auto-generate-progress-bar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
             </div>
             <div id="auto-generate-progress-note" class="text-[11px] text-slate-400">
-                Processing safely in optimized batches of up to 40 invoices per request so the server never times out. Please keep this tab open until complete.
+                Processing directly in fast lock-free batches of 25 students per request (with automatic retry on network hiccups). Please keep this tab open until complete.
             </div>
             <div id="auto-generate-progress-errors" class="hidden rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"></div>
         </div>
@@ -459,19 +459,24 @@
             const progressErrors = document.getElementById('auto-generate-progress-errors');
 
             if (postForm && submitBtn) {
-                const totalToGenerate = {{ (int) $summary['ready_count'] }};
+                const allStudentIds = @json(array_values(array_map(fn ($r) => (int) $r['student']->id, $readyRows)));
+                const totalToGenerate = allStudentIds.length;
                 const estimatedTotalFmt = @json(number_format($summary['estimated_total'], 2));
                 const targetLabel = @json($targetYear . ' ' . $targetTerm);
+                const chunkSize = 25;
                 let isRunning = false;
+                let pendingIds = allStudentIds.slice();
 
                 postForm.addEventListener('submit', async function (e) {
                     e.preventDefault();
-                    if (isRunning || totalToGenerate <= 0) {
+                    if (isRunning || pendingIds.length <= 0) {
                         return;
                     }
 
+                    const isResume = pendingIds.length < totalToGenerate;
                     const ok = window.confirm(
-                        'Generate ' + totalToGenerate.toLocaleString() + ' invoice(s) for ' + targetLabel + ' totaling $' + estimatedTotalFmt + '?\n\nInvoices will be processed in safe time-boxed batches so the server never times out.'
+                        (isResume ? 'Resume generating the remaining ' + pendingIds.length.toLocaleString() : 'Generate ' + totalToGenerate.toLocaleString()) +
+                        ' invoice(s) for ' + targetLabel + (isResume ? '' : ' totaling $' + estimatedTotalFmt) + '?\n\nInvoices will be processed in fast batches of ' + chunkSize + ' students.'
                     );
                     if (!ok) {
                         return;
@@ -482,27 +487,59 @@
                     submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
                     submitBtn.textContent = 'Generating in batches...';
                     if (progressBox) progressBox.classList.remove('hidden');
+                    if (progressErrors) progressErrors.classList.add('hidden');
+                    if (progressLabel) {
+                        progressLabel.classList.remove('text-amber-300');
+                        progressLabel.classList.add('text-emerald-300');
+                    }
 
                     let totalCreated = 0;
                     let totalSkipped = 0;
                     let totalAmount = 0;
                     let collectedErrors = [];
+                    let consecutiveFailures = 0;
                     let redirectUrl = @json(route('admin.invoices.index', ['academic_year' => $targetYear, 'term' => $targetTerm]));
 
                     try {
-                        while (true) {
+                        while (pendingIds.length > 0) {
+                            const batchIds = pendingIds.slice(0, chunkSize);
                             const formData = new FormData(postForm);
-                            const response = await fetch(postForm.action, {
-                                method: 'POST',
-                                body: formData,
-                                headers: {
-                                    'Accept': 'application/json',
-                                    'X-Requested-With': 'XMLHttpRequest',
-                                },
-                                credentials: 'same-origin',
+                            batchIds.forEach(function (sid) {
+                                formData.append('student_ids[]', String(sid));
                             });
 
+                            let response;
+                            try {
+                                response = await fetch(postForm.action, {
+                                    method: 'POST',
+                                    body: formData,
+                                    headers: {
+                                        'Accept': 'application/json',
+                                        'X-Requested-With': 'XMLHttpRequest',
+                                    },
+                                    credentials: 'same-origin',
+                                });
+                            } catch (netErr) {
+                                consecutiveFailures++;
+                                if (consecutiveFailures <= 3) {
+                                    if (progressLabel) {
+                                        progressLabel.textContent = 'Temporary network hiccup — retrying batch (' + consecutiveFailures + '/3)...';
+                                    }
+                                    await new Promise(function (res) { setTimeout(res, 2000); });
+                                    continue;
+                                }
+                                throw netErr;
+                            }
+
                             if (!response.ok) {
+                                if ((response.status === 504 || response.status === 502 || response.status === 503) && consecutiveFailures < 3) {
+                                    consecutiveFailures++;
+                                    if (progressLabel) {
+                                        progressLabel.textContent = 'Server busy (HTTP ' + response.status + ') — automatically retrying remaining students (' + consecutiveFailures + '/3)...';
+                                    }
+                                    await new Promise(function (res) { setTimeout(res, 2000); });
+                                    continue;
+                                }
                                 let errText = 'Server returned HTTP ' + response.status;
                                 try {
                                     const errJson = await response.json();
@@ -511,6 +548,7 @@
                                 throw new Error(errText);
                             }
 
+                            consecutiveFailures = 0;
                             const data = await response.json();
                             totalCreated += Number(data.created || 0);
                             totalSkipped += Number(data.skipped || 0);
@@ -522,22 +560,21 @@
                                 redirectUrl = data.redirect_url;
                             }
 
-                            const remaining = Number(data.remaining || 0);
-                            const processed = Math.min(totalToGenerate, totalCreated + totalSkipped);
-                            const pct = totalToGenerate > 0 ? Math.min(100, Math.round(((totalToGenerate - remaining) / totalToGenerate) * 100)) : 100;
+                            const doneSet = new Set(Array.isArray(data.processed_student_ids) ? data.processed_student_ids.map(Number) : batchIds);
+                            pendingIds = pendingIds.filter(function (sid) { return !doneSet.has(Number(sid)); });
+
+                            const remaining = pendingIds.length;
+                            const completed = totalToGenerate - remaining;
+                            const pct = totalToGenerate > 0 ? Math.min(100, Math.round((completed / totalToGenerate) * 100)) : 100;
 
                             if (progressBar) progressBar.style.width = pct + '%';
                             if (progressStats) {
-                                progressStats.textContent = processed.toLocaleString() + ' / ' + totalToGenerate.toLocaleString() + ' (' + pct + '%) · $' + totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                                progressStats.textContent = completed.toLocaleString() + ' / ' + totalToGenerate.toLocaleString() + ' (' + pct + '%) · $' + totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                             }
                             if (progressLabel) {
                                 progressLabel.textContent = remaining > 0
                                     ? 'Generated ' + totalCreated.toLocaleString() + ' invoice(s) so far (' + remaining.toLocaleString() + ' remaining)...'
                                     : 'Completed! Generated ' + totalCreated.toLocaleString() + ' invoice(s) totaling $' + totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '.';
-                            }
-
-                            if (remaining <= 0 || (Number(data.created || 0) === 0 && Number(data.skipped || 0) === 0)) {
-                                break;
                             }
                         }
 
@@ -558,7 +595,7 @@
                         isRunning = false;
                         submitBtn.disabled = false;
                         submitBtn.classList.remove('opacity-60', 'cursor-not-allowed');
-                        submitBtn.textContent = 'Resume Remaining Invoices';
+                        submitBtn.textContent = 'Resume Remaining (' + pendingIds.length.toLocaleString() + ') Invoices';
                         if (progressLabel) {
                             progressLabel.textContent = 'Paused after creating ' + totalCreated.toLocaleString() + ' invoice(s). Already-created invoices are safely saved.';
                             progressLabel.classList.remove('text-emerald-300');
@@ -566,7 +603,7 @@
                         }
                         if (progressErrors) {
                             progressErrors.classList.remove('hidden');
-                            progressErrors.textContent = 'Batch interrupted: ' + (err && err.message ? err.message : 'Network error') + '. Click "Resume Remaining Invoices" or refresh the page to continue safely without duplicates.';
+                            progressErrors.textContent = 'Batch interrupted: ' + (err && err.message ? err.message : 'Network error') + '. Click "Resume Remaining" or refresh the page to continue safely without duplicates.';
                         }
                     }
                 });

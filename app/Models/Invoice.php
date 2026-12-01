@@ -99,7 +99,7 @@ class Invoice extends Model
     }
 
     /**
-     * Generate the next sequential invoice number with pessimistic concurrency safety.
+     * Generate the next sequential invoice number without full-table row locks.
      */
     public static function generateNextNumber(int $schoolId, ?string $year = null): string
     {
@@ -108,8 +108,7 @@ class Invoice extends Model
 
         $latestNumber = static::where('school_id', $schoolId)
             ->where('number', 'like', "{$prefix}%")
-            ->orderByRaw('LENGTH(number) DESC, number DESC')
-            ->lockForUpdate()
+            ->orderByDesc('id')
             ->value('number');
 
         $nextSeq = 1;
@@ -119,6 +118,10 @@ class Invoice extends Model
             $nextSeq = static::where('school_id', $schoolId)->count() + 1;
         }
 
-        return $prefix . str_pad($nextSeq, 6, '0', STR_PAD_LEFT);
+        do {
+            $candidate = $prefix . str_pad((string) $nextSeq++, 6, '0', STR_PAD_LEFT);
+        } while (static::where('school_id', $schoolId)->where('number', $candidate)->exists());
+
+        return $candidate;
     }
 }
