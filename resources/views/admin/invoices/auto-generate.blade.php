@@ -251,8 +251,7 @@
                 </p>
             </div>
 
-            <form method="POST" action="{{ route('admin.invoices.process-auto-generate') }}"
-                  onsubmit="return confirm('Generate {{ $summary['ready_count'] }} invoice(s) for {{ $targetYear }} {{ $targetTerm }} totaling ${{ number_format($summary['estimated_total'], 2) }}?');">
+            <form id="auto-generate-post-form" method="POST" action="{{ route('admin.invoices.process-auto-generate') }}">
                 @csrf
                 <input type="hidden" name="cohort_mode" value="{{ $cohortMode }}">
                 <input type="hidden" name="target_academic_year" value="{{ $targetYear }}">
@@ -264,13 +263,33 @@
                 <input type="hidden" name="include_boarding" value="{{ $includeBoarding ? '1' : '0' }}">
                 <input type="hidden" name="include_transport" value="{{ $includeTransport ? '1' : '0' }}">
                 <input type="hidden" name="include_optional_fees" value="{{ $includeOptional ? '1' : '0' }}">
+                <input type="hidden" name="batch_limit" value="40">
 
-                <button type="submit"
+                <button id="auto-generate-submit-btn" type="submit"
                         {{ $summary['ready_count'] === 0 || $feeStructures->isEmpty() ? 'disabled' : '' }}
                         class="rounded-full px-6 py-2 text-xs font-semibold transition {{ $summary['ready_count'] > 0 && $feeStructures->isNotEmpty() ? 'bg-emerald-500 text-white hover:bg-emerald-400' : 'bg-slate-800 text-slate-500 cursor-not-allowed' }}">
                     Generate {{ number_format($summary['ready_count']) }} {{ $targetTerm }} Invoice(s) Now
                 </button>
             </form>
+        </div>
+
+        {{-- Live Chunked Progress Panel (prevents 504 gateway timeouts on large batches) --}}
+        <div id="auto-generate-progress" class="hidden px-5 py-4 border-b border-slate-800 bg-slate-950/70 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span id="auto-generate-progress-label" class="font-medium text-emerald-300">
+                    Starting invoice generation...
+                </span>
+                <span id="auto-generate-progress-stats" class="font-mono text-slate-300">
+                    0 / {{ $summary['ready_count'] }} (0%)
+                </span>
+            </div>
+            <div class="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                <div id="auto-generate-progress-bar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+            </div>
+            <div id="auto-generate-progress-note" class="text-[11px] text-slate-400">
+                Processing safely in batches of 40 invoices so the server never times out. Please keep this tab open until complete.
+            </div>
+            <div id="auto-generate-progress-errors" class="hidden rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"></div>
         </div>
 
         @if (empty($readyRows))
@@ -425,6 +444,130 @@
                         sourceTermEl.value = 'Term 1';
                     } else if (targetTermEl.value === 'Term 3') {
                         sourceTermEl.value = 'Term 2';
+                    }
+                });
+            }
+
+            // Chunked AJAX batch runner (40 invoices per request) to prevent 504 timeouts
+            const postForm = document.getElementById('auto-generate-post-form');
+            const submitBtn = document.getElementById('auto-generate-submit-btn');
+            const progressBox = document.getElementById('auto-generate-progress');
+            const progressLabel = document.getElementById('auto-generate-progress-label');
+            const progressStats = document.getElementById('auto-generate-progress-stats');
+            const progressBar = document.getElementById('auto-generate-progress-bar');
+            const progressNote = document.getElementById('auto-generate-progress-note');
+            const progressErrors = document.getElementById('auto-generate-progress-errors');
+
+            if (postForm && submitBtn) {
+                const totalToGenerate = {{ (int) $summary['ready_count'] }};
+                const estimatedTotalFmt = @json(number_format($summary['estimated_total'], 2));
+                const targetLabel = @json($targetYear . ' ' . $targetTerm);
+                let isRunning = false;
+
+                postForm.addEventListener('submit', async function (e) {
+                    e.preventDefault();
+                    if (isRunning || totalToGenerate <= 0) {
+                        return;
+                    }
+
+                    const ok = window.confirm(
+                        'Generate ' + totalToGenerate.toLocaleString() + ' invoice(s) for ' + targetLabel + ' totaling $' + estimatedTotalFmt + '?\n\nInvoices will be processed in safe batches of 40 so the server never times out.'
+                    );
+                    if (!ok) {
+                        return;
+                    }
+
+                    isRunning = true;
+                    submitBtn.disabled = true;
+                    submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
+                    submitBtn.textContent = 'Generating in batches...';
+                    if (progressBox) progressBox.classList.remove('hidden');
+
+                    let totalCreated = 0;
+                    let totalSkipped = 0;
+                    let totalAmount = 0;
+                    let collectedErrors = [];
+                    let redirectUrl = @json(route('admin.invoices.index', ['academic_year' => $targetYear, 'term' => $targetTerm]));
+
+                    try {
+                        while (true) {
+                            const formData = new FormData(postForm);
+                            const response = await fetch(postForm.action, {
+                                method: 'POST',
+                                body: formData,
+                                headers: {
+                                    'Accept': 'application/json',
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                },
+                                credentials: 'same-origin',
+                            });
+
+                            if (!response.ok) {
+                                let errText = 'Server returned HTTP ' + response.status;
+                                try {
+                                    const errJson = await response.json();
+                                    if (errJson.message) errText = errJson.message;
+                                } catch (_) {}
+                                throw new Error(errText);
+                            }
+
+                            const data = await response.json();
+                            totalCreated += Number(data.created || 0);
+                            totalSkipped += Number(data.skipped || 0);
+                            totalAmount += Number(data.batch_amount || 0);
+                            if (Array.isArray(data.errors) && data.errors.length > 0) {
+                                collectedErrors = collectedErrors.concat(data.errors);
+                            }
+                            if (data.redirect_url) {
+                                redirectUrl = data.redirect_url;
+                            }
+
+                            const remaining = Number(data.remaining || 0);
+                            const processed = Math.min(totalToGenerate, totalCreated + totalSkipped);
+                            const pct = totalToGenerate > 0 ? Math.min(100, Math.round(((totalToGenerate - remaining) / totalToGenerate) * 100)) : 100;
+
+                            if (progressBar) progressBar.style.width = pct + '%';
+                            if (progressStats) {
+                                progressStats.textContent = processed.toLocaleString() + ' / ' + totalToGenerate.toLocaleString() + ' (' + pct + '%) · $' + totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                            }
+                            if (progressLabel) {
+                                progressLabel.textContent = remaining > 0
+                                    ? 'Generated ' + totalCreated.toLocaleString() + ' invoice(s) so far (' + remaining.toLocaleString() + ' remaining)...'
+                                    : 'Completed! Generated ' + totalCreated.toLocaleString() + ' invoice(s) totaling $' + totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '.';
+                            }
+
+                            if (remaining <= 0 || (Number(data.created || 0) === 0 && Number(data.skipped || 0) === 0)) {
+                                break;
+                            }
+                        }
+
+                        if (collectedErrors.length > 0 && progressErrors) {
+                            progressErrors.classList.remove('hidden');
+                            progressErrors.textContent = 'Completed with ' + collectedErrors.length + ' error(s): ' + collectedErrors.slice(0, 5).join('; ');
+                        }
+
+                        if (progressNote) {
+                            progressNote.textContent = 'All invoices have been created and posted to the General Ledger. Redirecting to Invoices & Payments...';
+                        }
+                        submitBtn.textContent = 'Done! Redirecting...';
+
+                        setTimeout(function () {
+                            window.location.href = redirectUrl;
+                        }, collectedErrors.length > 0 ? 3500 : 1200);
+                    } catch (err) {
+                        isRunning = false;
+                        submitBtn.disabled = false;
+                        submitBtn.classList.remove('opacity-60', 'cursor-not-allowed');
+                        submitBtn.textContent = 'Resume Remaining Invoices';
+                        if (progressLabel) {
+                            progressLabel.textContent = 'Paused after creating ' + totalCreated.toLocaleString() + ' invoice(s). Already-created invoices are safely saved.';
+                            progressLabel.classList.remove('text-emerald-300');
+                            progressLabel.classList.add('text-amber-300');
+                        }
+                        if (progressErrors) {
+                            progressErrors.classList.remove('hidden');
+                            progressErrors.textContent = 'Batch interrupted: ' + (err && err.message ? err.message : 'Network error') + '. Click "Resume Remaining Invoices" or refresh the page to continue safely without duplicates.';
+                        }
                     }
                 });
             }
