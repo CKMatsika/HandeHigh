@@ -75,6 +75,18 @@ class StudentClassMappingService
         } elseif (is_numeric($cleaned)) {
             $number = (string) (int) $cleaned;
             $aliases = array_merge($aliases, [$number, "Form {$number}", "Form{$number}", "Grade {$number}", "Grade{$number}"]);
+        } elseif (preg_match('/^(?:lower\s*6|l6)$/i', $cleaned)) {
+            $number = '5';
+            $aliases = array_merge($aliases, ['5', 'Form 5', 'Form5', 'Grade 5', 'Grade5', 'Lower 6', 'lower 6', 'L6', 'l6']);
+        } elseif (preg_match('/^(?:upper\s*6|u6)$/i', $cleaned)) {
+            $number = '6';
+            $aliases = array_merge($aliases, ['6', 'Form 6', 'Form6', 'Grade 6', 'Grade6', 'Upper 6', 'upper 6', 'U6', 'u6']);
+        }
+
+        if (isset($number) && $number === '5') {
+            $aliases = array_merge($aliases, ['Lower 6', 'lower 6', 'L6', 'l6']);
+        } elseif (isset($number) && $number === '6') {
+            $aliases = array_merge($aliases, ['Upper 6', 'upper 6', 'U6', 'u6']);
         }
 
         return array_values(array_unique(array_map(fn ($value) => trim((string) $value), $aliases)));

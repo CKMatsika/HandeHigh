@@ -1614,6 +1614,20 @@ class InvoiceController extends Controller
         $includeTransport = $request->has('preview') ? $request->boolean('include_transport') : true;
         $includeOptional = $request->has('preview') ? $request->boolean('include_optional_fees') : false;
 
+        $pricingMode = in_array($request->input('pricing_mode'), ['hybrid_carry_forward', 'term_schedule_only'], true)
+            ? (string) $request->input('pricing_mode')
+            : ($cohortMode === 'prior_term_paid' ? 'hybrid_carry_forward' : 'term_schedule_only');
+
+        $allCarryForwardFormOptions = ['Form 1', 'Form 2', 'Form 3', 'Form 4', 'Form 5', 'Form 6'];
+        if ($request->has('preview')) {
+            $carryForwardForms = array_values(array_intersect(
+                $allCarryForwardFormOptions,
+                array_map('strval', (array) $request->input('carry_forward_forms', []))
+            ));
+        } else {
+            $carryForwardForms = ['Form 3', 'Form 4', 'Form 6'];
+        }
+
         $academicYears = Invoice::where('school_id', $school->id)->whereNotNull('academic_year')->distinct()->pluck('academic_year')
             ->merge(FeeStructure::where('school_id', $school->id)->whereNotNull('academic_year')->distinct()->pluck('academic_year'))
             ->merge([now()->format('Y'), (string) (now()->year + 1)])
@@ -1629,6 +1643,9 @@ class InvoiceController extends Controller
             $includeBoarding,
             $includeTransport,
             $includeOptional,
+            null,
+            $pricingMode,
+            $carryForwardForms,
         );
 
         return view('admin.invoices.auto-generate', [
@@ -1636,6 +1653,9 @@ class InvoiceController extends Controller
             'academicYears' => $academicYears,
             'terms' => ['Term 1', 'Term 2', 'Term 3'],
             'cohortMode' => $cohortMode,
+            'pricingMode' => $pricingMode,
+            'carryForwardForms' => $carryForwardForms,
+            'allCarryForwardFormOptions' => $allCarryForwardFormOptions,
             'targetYear' => $targetYear,
             'targetTerm' => $targetTerm,
             'sourceYear' => $sourceYear,
@@ -1665,6 +1685,9 @@ class InvoiceController extends Controller
 
         $validated = $request->validate([
             'cohort_mode' => ['nullable', 'in:prior_term_paid,all_active'],
+            'pricing_mode' => ['nullable', 'in:hybrid_carry_forward,term_schedule_only'],
+            'carry_forward_forms' => ['nullable', 'array'],
+            'carry_forward_forms.*' => ['string'],
             'target_academic_year' => ['required', 'string'],
             'target_term' => ['required', 'string'],
             'source_academic_year' => ['nullable', 'string'],
@@ -1680,6 +1703,8 @@ class InvoiceController extends Controller
         ]);
 
         $cohortMode = $validated['cohort_mode'] ?? 'prior_term_paid';
+        $pricingMode = $validated['pricing_mode'] ?? 'term_schedule_only';
+        $carryForwardForms = array_values(array_map('strval', (array) ($validated['carry_forward_forms'] ?? [])));
         $targetYear = trim((string) $validated['target_academic_year']);
         $targetTerm = trim((string) $validated['target_term']);
         $sourceYear = trim((string) ($validated['source_academic_year'] ?? $targetYear)) ?: $targetYear;
@@ -1705,7 +1730,7 @@ class InvoiceController extends Controller
                 ->orderBy('code')
                 ->get();
 
-            if ($feeStructures->isEmpty()) {
+            if ($feeStructures->isEmpty() && ($pricingMode !== 'hybrid_carry_forward' || empty($carryForwardForms))) {
                 $errMsg = "No Fee Structures are configured for {$targetYear} {$targetTerm}. Please add Day/Boarding fee structures under Finance → Fee Structure first.";
                 return response()->json(['message' => $errMsg], 422);
             }
@@ -1740,6 +1765,11 @@ class InvoiceController extends Controller
                 ->pluck('student_id')
                 ->flip();
 
+            // Pre-load latest source-term invoice items ONLY for these 25 students when carry-forward is active
+            $sourceItemsByStudent = $pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms)
+                ? $this->loadLatestSourceInvoiceItemsByStudent($school->id, $sourceYear, $sourceTerm, $requestedStudentIds)
+                : [];
+
             $chunkRows = [];
             $preSkippedIds = [];
             foreach ($requestedStudentIds as $sid) {
@@ -1761,20 +1791,22 @@ class InvoiceController extends Controller
                     );
                 $studentClassName = $enrollment?->class?->name ?: $enrollment?->class_name ?: $student->class_name;
 
-                $applicableFees = $this->feeSelectionService->select(
+                $resolved = $this->resolveAutoGenerateLineItems(
                     $feeStructures,
                     $studentGrade,
+                    $studentClassName,
                     $isBoarder,
                     $hasTransport,
                     $includeOptional,
-                    null,
                     $includeBoarding,
                     $includeTransport,
-                    true,
-                    $studentClassName,
+                    $pricingMode,
+                    $carryForwardForms,
+                    $sourceItemsByStudent[$sid] ?? [],
+                    $classMapping,
                 );
 
-                if ($applicableFees->isEmpty()) {
+                if (empty($resolved['line_items'])) {
                     $preSkippedIds[] = $sid;
                     continue;
                 }
@@ -1782,7 +1814,7 @@ class InvoiceController extends Controller
                 $chunkRows[] = [
                     'student' => $student,
                     'enrollment' => $enrollment,
-                    'applicable_fees' => $applicableFees,
+                    'line_items' => $resolved['line_items'],
                 ];
             }
 
@@ -1799,9 +1831,11 @@ class InvoiceController extends Controller
                 $includeTransport,
                 $includeOptional,
                 $batchLimit,
+                $pricingMode,
+                $carryForwardForms,
             );
 
-            if ($preview['fee_structures']->isEmpty()) {
+            if ($preview['fee_structures']->isEmpty() && empty($preview['ready_rows'])) {
                 $errMsg = "No Fee Structures are configured for {$targetYear} {$targetTerm}. Please add Day/Boarding fee structures under Finance → Fee Structure first.";
                 if ($request->expectsJson()) {
                     return response()->json(['message' => $errMsg], 422);
@@ -1811,6 +1845,8 @@ class InvoiceController extends Controller
                     ->route('admin.invoices.auto-generate', [
                         'preview' => 1,
                         'cohort_mode' => $cohortMode,
+                        'pricing_mode' => $pricingMode,
+                        'carry_forward_forms' => $carryForwardForms,
                         'target_academic_year' => $targetYear,
                         'target_term' => $targetTerm,
                         'source_academic_year' => $sourceYear,
@@ -1843,6 +1879,8 @@ class InvoiceController extends Controller
                     ->route('admin.invoices.auto-generate', [
                         'preview' => 1,
                         'cohort_mode' => $cohortMode,
+                        'pricing_mode' => $pricingMode,
+                        'carry_forward_forms' => $carryForwardForms,
                         'target_academic_year' => $targetYear,
                         'target_term' => $targetTerm,
                         'source_academic_year' => $sourceYear,
@@ -1889,7 +1927,7 @@ class InvoiceController extends Controller
             /** @var \App\Models\Student $student */
             $student = $row['student'];
             $enrollment = $row['enrollment'];
-            $applicableFees = $row['applicable_fees'];
+            $lineItems = $row['line_items'];
             $guardianId = $primaryGuardiansByStudent[$student->id] ?? null;
 
             try {
@@ -1897,7 +1935,7 @@ class InvoiceController extends Controller
                     $school,
                     $student,
                     $enrollment,
-                    $applicableFees,
+                    $lineItems,
                     $guardianId,
                     $targetYear,
                     $targetTerm,
@@ -1947,22 +1985,21 @@ class InvoiceController extends Controller
                     }
 
                     $totalAmount = 0.0;
-                    foreach ($applicableFees as $feeStructure) {
-                        $lineTotal = (float) $feeStructure->amount;
+                    foreach ($lineItems as $lineItem) {
+                        $lineTotal = (float) $lineItem['line_total'];
                         $totalAmount += $lineTotal;
 
                         InvoiceItem::create([
-                            'school_id' => $school->id,
                             'invoice_id' => $invoice->id,
-                            'fee_structure_id' => $feeStructure->id,
-                            'vote_code' => $feeStructure->vote_code,
-                            'description' => $feeStructure->label,
-                            'category' => $feeStructure->category,
-                            'quantity' => 1,
-                            'unit_amount' => (float) $feeStructure->amount,
+                            'fee_structure_id' => $lineItem['fee_structure_id'] ?? null,
+                            'vote_code' => $lineItem['vote_code'] ?? null,
+                            'description' => $lineItem['label'],
+                            'category' => $lineItem['category'] ?? 'fees',
+                            'quantity' => (int) ($lineItem['quantity'] ?? 1),
+                            'unit_amount' => (float) ($lineItem['unit_amount'] ?? $lineTotal),
                             'line_total' => $lineTotal,
-                            'project_id' => $feeStructure->project_id,
-                            'cost_center_id' => $feeStructure->cost_center_id,
+                            'project_id' => $lineItem['project_id'] ?? null,
+                            'cost_center_id' => $lineItem['cost_center_id'] ?? null,
                         ]);
                     }
 
@@ -2055,6 +2092,8 @@ class InvoiceController extends Controller
         bool $includeTransport,
         bool $includeOptional,
         ?int $stopAfterReady = null,
+        string $pricingMode = 'term_schedule_only',
+        array $carryForwardForms = [],
     ): array {
         $classMapping = app(\App\Services\StudentClassMappingService::class);
 
@@ -2094,6 +2133,8 @@ class InvoiceController extends Controller
 
         $readyBoarders = 0;
         $readyDay = 0;
+        $carryForwardCount = 0;
+        $scheduleCount = 0;
         $estimatedBatchTotal = 0.0;
         $totalEligibleBeforeCap = 0;
 
@@ -2105,6 +2146,7 @@ class InvoiceController extends Controller
                 ->where('academic_year', $sourceYear)
                 ->whereIn('term', $sourceTermVars)
                 ->where('status', '!=', 'cancelled')
+                ->orderBy('id')
                 ->get(['id', 'student_id', 'number', 'total_amount', 'balance', 'status']);
 
             $sourceInvoiceIds = $sourceInvoices->pluck('id')->all();
@@ -2116,6 +2158,7 @@ class InvoiceController extends Controller
                     ->selectRaw('invoice_id, COALESCE(SUM(amount), 0) as paid_sum')
                     ->pluck('paid_sum', 'invoice_id');
 
+            $latestSourceInvoiceIdByStudent = [];
             $sourceStatsByStudent = [];
             foreach ($sourceInvoices as $inv) {
                 $sid = (int) $inv->student_id;
@@ -2123,6 +2166,8 @@ class InvoiceController extends Controller
                 $invBalance = (float) $inv->balance;
                 $allocPaid = (float) ($allocationsByInvoice[$inv->id] ?? 0);
                 $effectivePaid = max($allocPaid, max(0.0, $invTotal - $invBalance));
+
+                $latestSourceInvoiceIdByStudent[$sid] = (int) $inv->id;
 
                 if (! isset($sourceStatsByStudent[$sid])) {
                     $sourceStatsByStudent[$sid] = [
@@ -2137,6 +2182,22 @@ class InvoiceController extends Controller
                 $sourceStatsByStudent[$sid]['invoiced_total'] += $invTotal;
                 $sourceStatsByStudent[$sid]['paid_total'] += $effectivePaid;
                 $sourceStatsByStudent[$sid]['balance_total'] += $invBalance;
+            }
+
+            // Pre-load latest source invoice items in 1 query when hybrid carry-forward is active
+            $sourceItemsByStudent = [];
+            if ($pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms) && ! empty($latestSourceInvoiceIdByStudent)) {
+                $itemsByInvoiceId = InvoiceItem::whereIn('invoice_id', array_values($latestSourceInvoiceIdByStudent))
+                    ->orderBy('id')
+                    ->get([
+                        'id', 'invoice_id', 'fee_structure_id', 'vote_code', 'description',
+                        'category', 'quantity', 'unit_amount', 'line_total', 'project_id', 'cost_center_id',
+                    ])
+                    ->groupBy('invoice_id');
+
+                foreach ($latestSourceInvoiceIdByStudent as $sid => $invId) {
+                    $sourceItemsByStudent[$sid] = $itemsByInvoiceId->get($invId, collect())->all();
+                }
             }
 
             $students = empty($sourceStatsByStudent)
@@ -2206,20 +2267,22 @@ class InvoiceController extends Controller
                     continue;
                 }
 
-                $applicableFees = $this->feeSelectionService->select(
+                $resolved = $this->resolveAutoGenerateLineItems(
                     $feeStructures,
                     $studentGrade,
+                    $studentClassName,
                     $isBoarder,
                     $hasTransport,
                     $includeOptional,
-                    null,
                     $includeBoarding,
                     $includeTransport,
-                    true,
-                    $studentClassName,
+                    $pricingMode,
+                    $carryForwardForms,
+                    $sourceItemsByStudent[$student->id] ?? [],
+                    $classMapping,
                 );
 
-                if ($applicableFees->isEmpty()) {
+                if (empty($resolved['line_items'])) {
                     $missingFeeRows[] = [
                         'student' => $student,
                         'grade' => $studentGrade ?: '—',
@@ -2229,12 +2292,17 @@ class InvoiceController extends Controller
                     continue;
                 }
 
-                $rowTotal = (float) $applicableFees->sum(fn (FeeStructure $fee) => (float) $fee->amount);
+                $rowTotal = (float) $resolved['total_amount'];
                 $estimatedBatchTotal += $rowTotal;
                 if ($isBoarder) {
                     $readyBoarders++;
                 } else {
                     $readyDay++;
+                }
+                if ($resolved['pricing_source'] === 'carry_forward') {
+                    $carryForwardCount++;
+                } else {
+                    $scheduleCount++;
                 }
 
                 $readyRows[] = [
@@ -2247,7 +2315,8 @@ class InvoiceController extends Controller
                     'source_invoiced' => $stats['invoiced_total'],
                     'source_paid' => $stats['paid_total'],
                     'source_balance' => $stats['balance_total'],
-                    'applicable_fees' => $applicableFees,
+                    'line_items' => $resolved['line_items'],
+                    'pricing_source' => $resolved['pricing_source'],
                     'total_amount' => $rowTotal,
                 ];
             }
@@ -2264,6 +2333,10 @@ class InvoiceController extends Controller
                         'id', 'school_id', 'first_name', 'last_name', 'admission_number',
                         'grade', 'class_name', 'is_boarding', 'has_transport', 'status',
                     ]);
+
+            $sourceItemsByStudent = $pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms) && $students->isNotEmpty()
+                ? $this->loadLatestSourceInvoiceItemsByStudent($school->id, $sourceYear, $sourceTerm, $students->pluck('id')->all())
+                : [];
 
             foreach ($students as $student) {
                 if ($activeEnrollmentsByStudent->has($student->id) && ! $existingTargetInvoices->has($student->id)) {
@@ -2307,20 +2380,22 @@ class InvoiceController extends Controller
                     continue;
                 }
 
-                $applicableFees = $this->feeSelectionService->select(
+                $resolved = $this->resolveAutoGenerateLineItems(
                     $feeStructures,
                     $studentGrade,
+                    $studentClassName,
                     $isBoarder,
                     $hasTransport,
                     $includeOptional,
-                    null,
                     $includeBoarding,
                     $includeTransport,
-                    true,
-                    $studentClassName,
+                    $pricingMode,
+                    $carryForwardForms,
+                    $sourceItemsByStudent[$student->id] ?? [],
+                    $classMapping,
                 );
 
-                if ($applicableFees->isEmpty()) {
+                if (empty($resolved['line_items'])) {
                     $missingFeeRows[] = [
                         'student' => $student,
                         'grade' => $studentGrade ?: '—',
@@ -2330,12 +2405,17 @@ class InvoiceController extends Controller
                     continue;
                 }
 
-                $rowTotal = (float) $applicableFees->sum(fn (FeeStructure $fee) => (float) $fee->amount);
+                $rowTotal = (float) $resolved['total_amount'];
                 $estimatedBatchTotal += $rowTotal;
                 if ($isBoarder) {
                     $readyBoarders++;
                 } else {
                     $readyDay++;
+                }
+                if ($resolved['pricing_source'] === 'carry_forward') {
+                    $carryForwardCount++;
+                } else {
+                    $scheduleCount++;
                 }
 
                 $readyRows[] = [
@@ -2348,7 +2428,8 @@ class InvoiceController extends Controller
                     'source_invoiced' => null,
                     'source_paid' => null,
                     'source_balance' => null,
-                    'applicable_fees' => $applicableFees,
+                    'line_items' => $resolved['line_items'],
+                    'pricing_source' => $resolved['pricing_source'],
                     'total_amount' => $rowTotal,
                 ];
             }
@@ -2365,11 +2446,150 @@ class InvoiceController extends Controller
                 'total_eligible_before_cap' => $stopAfterReady !== null ? $totalEligibleBeforeCap : count($readyRows),
                 'ready_boarders' => $readyBoarders,
                 'ready_day' => $readyDay,
+                'carry_forward_count' => $carryForwardCount,
+                'schedule_count' => $scheduleCount,
                 'already_invoiced_count' => count($alreadyInvoicedRows),
                 'excluded_unpaid_count' => count($excludedUnpaidRows),
                 'missing_fee_count' => count($missingFeeRows),
                 'estimated_total' => $estimatedBatchTotal,
             ],
+        ];
+    }
+
+    /**
+     * Load latest non-cancelled source-term invoice items per student in 2 fast queries.
+     */
+    private function loadLatestSourceInvoiceItemsByStudent(int $schoolId, string $sourceYear, string $sourceTerm, array $studentIds): array
+    {
+        if (empty($studentIds)) {
+            return [];
+        }
+
+        $sourceTermVars = $this->getTermVariations($sourceTerm);
+        $latestInvoiceByStudent = Invoice::where('school_id', $schoolId)
+            ->where('academic_year', $sourceYear)
+            ->whereIn('term', $sourceTermVars)
+            ->where('status', '!=', 'cancelled')
+            ->whereIn('student_id', $studentIds)
+            ->orderBy('id')
+            ->get(['id', 'student_id'])
+            ->pluck('id', 'student_id')
+            ->all();
+
+        if (empty($latestInvoiceByStudent)) {
+            return [];
+        }
+
+        $itemsByInvoiceId = InvoiceItem::whereIn('invoice_id', array_values($latestInvoiceByStudent))
+            ->orderBy('id')
+            ->get([
+                'id', 'invoice_id', 'fee_structure_id', 'vote_code', 'description',
+                'category', 'quantity', 'unit_amount', 'line_total', 'project_id', 'cost_center_id',
+            ])
+            ->groupBy('invoice_id');
+
+        $result = [];
+        foreach ($latestInvoiceByStudent as $sid => $invId) {
+            $result[(int) $sid] = $itemsByInvoiceId->get($invId, collect())->all();
+        }
+
+        return $result;
+    }
+
+    /**
+     * Resolve target-term line items for a student using either Carry-Forward from Source Term
+     * (for selected forms like Form 3, 4, 6) or Target-Term Fee Structures (for Form 1, 2, 5).
+     */
+    private function resolveAutoGenerateLineItems(
+        \Illuminate\Support\Collection $feeStructures,
+        ?string $studentGrade,
+        ?string $studentClassName,
+        bool $isBoarder,
+        bool $hasTransport,
+        bool $includeOptional,
+        bool $includeBoarding,
+        bool $includeTransport,
+        string $pricingMode,
+        array $carryForwardForms,
+        array $sourceItems,
+        \App\Services\StudentClassMappingService $classMapping,
+    ): array {
+        $shouldCarryForward = false;
+        if ($pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms) && filled($studentGrade)) {
+            foreach ($carryForwardForms as $cfForm) {
+                if ($classMapping->gradesMatch($cfForm, $studentGrade)) {
+                    $shouldCarryForward = true;
+                    break;
+                }
+            }
+        }
+
+        if ($shouldCarryForward && ! empty($sourceItems)) {
+            $carried = [];
+            $total = 0.0;
+            foreach ($sourceItems as $item) {
+                $lineTotal = (float) $item->line_total;
+                if ($lineTotal <= 0) {
+                    continue;
+                }
+                $total += $lineTotal;
+                $carried[] = [
+                    'fee_structure_id' => $item->fee_structure_id,
+                    'vote_code' => $item->vote_code,
+                    'label' => $item->description,
+                    'category' => $item->category ?? 'fees',
+                    'quantity' => max(1, (int) ($item->quantity ?? 1)),
+                    'unit_amount' => (float) ($item->unit_amount ?? $lineTotal),
+                    'line_total' => $lineTotal,
+                    'project_id' => $item->project_id,
+                    'cost_center_id' => $item->cost_center_id,
+                ];
+            }
+
+            if (! empty($carried)) {
+                return [
+                    'line_items' => $carried,
+                    'total_amount' => $total,
+                    'pricing_source' => 'carry_forward',
+                ];
+            }
+        }
+
+        $applicableFees = $this->feeSelectionService->select(
+            $feeStructures,
+            $studentGrade,
+            $isBoarder,
+            $hasTransport,
+            $includeOptional,
+            null,
+            $includeBoarding,
+            $includeTransport,
+            true,
+            $studentClassName,
+        );
+
+        $lineItems = [];
+        $total = 0.0;
+        foreach ($applicableFees as $fee) {
+            $amount = (float) $fee->amount;
+            $total += $amount;
+            $lineItems[] = [
+                'fee_structure_id' => $fee->id,
+                'vote_code' => $fee->vote_code,
+                'label' => $fee->label,
+                'category' => $fee->category ?? 'fees',
+                'quantity' => 1,
+                'unit_amount' => $amount,
+                'line_total' => $amount,
+                'project_id' => $fee->project_id,
+                'cost_center_id' => $fee->cost_center_id,
+            ];
+        }
+
+        return [
+            'line_items' => $lineItems,
+            'total_amount' => $total,
+            'pricing_source' => 'term_schedule',
         ];
     }
 

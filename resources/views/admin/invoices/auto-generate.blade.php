@@ -142,6 +142,39 @@
             </div>
         </div>
 
+        <div class="rounded-xl border border-indigo-500/30 bg-indigo-950/20 px-4 py-3 space-y-3">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                <div>
+                    <label class="block text-[11px] font-medium mb-1 text-indigo-300" for="pricing_mode">Fee Pricing Mode</label>
+                    <select id="pricing_mode" name="pricing_mode"
+                            class="w-full rounded-lg border border-indigo-500/40 bg-slate-950/70 px-3 py-2 text-xs text-slate-100">
+                        <option value="hybrid_carry_forward" {{ $pricingMode === 'hybrid_carry_forward' ? 'selected' : '' }}>
+                            Hybrid Carry-Forward (Copy {{ $sourceTerm }} exact fees for selected forms; use {{ $targetTerm }} schedule for others)
+                        </option>
+                        <option value="term_schedule_only" {{ $pricingMode === 'term_schedule_only' ? 'selected' : '' }}>
+                            Use {{ $targetTerm }} Fee Structures Only (All Forms)
+                        </option>
+                    </select>
+                </div>
+
+                <div id="carry-forward-forms-box" class="{{ $pricingMode === 'hybrid_carry_forward' ? '' : 'hidden' }}">
+                    <div class="text-[11px] font-medium text-indigo-300 mb-1.5">
+                        Forms to Carry Forward Exact {{ $sourceTerm }} Invoice (e.g. Form 3, 4 &amp; 6):
+                    </div>
+                    <div class="flex flex-wrap gap-3 text-xs text-slate-200">
+                        @foreach ($allCarryForwardFormOptions as $formOpt)
+                            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input type="checkbox" name="carry_forward_forms[]" value="{{ $formOpt }}"
+                                       {{ in_array($formOpt, $carryForwardForms, true) ? 'checked' : '' }}
+                                       class="rounded border-indigo-500/50 bg-slate-900 text-indigo-500">
+                                <span>{{ $formOpt === 'Form 5' ? 'Form 5 (L6)' : ($formOpt === 'Form 6' ? 'Form 6 (U6)' : $formOpt) }}</span>
+                            </label>
+                        @endforeach
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800">
             <div class="flex flex-wrap items-center gap-5 text-xs text-slate-300">
                 <label class="inline-flex items-center gap-2 cursor-pointer">
@@ -201,7 +234,8 @@
             <div class="text-[11px] uppercase tracking-wider text-slate-400">Estimated Batch Total</div>
             <div class="text-2xl font-bold text-sky-400 mt-1">${{ number_format($summary['estimated_total'], 2) }}</div>
             <div class="text-[11px] text-slate-400 mt-1">
-                {{ $feeStructures->count() }} {{ $targetTerm }} fee item(s) configured
+                Carry-Forward: <strong class="text-indigo-300">{{ number_format($summary['carry_forward_count'] ?? 0) }}</strong> ·
+                {{ $targetTerm }} Schedule: <strong class="text-emerald-300">{{ number_format($summary['schedule_count'] ?? 0) }}</strong>
             </div>
         </div>
 
@@ -254,6 +288,10 @@
             <form id="auto-generate-post-form" method="POST" action="{{ route('admin.invoices.process-auto-generate') }}">
                 @csrf
                 <input type="hidden" name="cohort_mode" value="{{ $cohortMode }}">
+                <input type="hidden" name="pricing_mode" value="{{ $pricingMode }}">
+                @foreach ($carryForwardForms as $cfForm)
+                    <input type="hidden" name="carry_forward_forms[]" value="{{ $cfForm }}">
+                @endforeach
                 <input type="hidden" name="target_academic_year" value="{{ $targetYear }}">
                 <input type="hidden" name="target_term" value="{{ $targetTerm }}">
                 <input type="hidden" name="source_academic_year" value="{{ $sourceYear }}">
@@ -266,8 +304,8 @@
                 <input type="hidden" name="batch_limit" value="25">
 
                 <button id="auto-generate-submit-btn" type="submit"
-                        {{ $summary['ready_count'] === 0 || $feeStructures->isEmpty() ? 'disabled' : '' }}
-                        class="rounded-full px-6 py-2 text-xs font-semibold transition {{ $summary['ready_count'] > 0 && $feeStructures->isNotEmpty() ? 'bg-emerald-500 text-white hover:bg-emerald-400' : 'bg-slate-800 text-slate-500 cursor-not-allowed' }}">
+                        {{ $summary['ready_count'] === 0 ? 'disabled' : '' }}
+                        class="rounded-full px-6 py-2 text-xs font-semibold transition {{ $summary['ready_count'] > 0 ? 'bg-emerald-500 text-white hover:bg-emerald-400' : 'bg-slate-800 text-slate-500 cursor-not-allowed' }}">
                     Generate {{ number_format($summary['ready_count']) }} {{ $targetTerm }} Invoice(s) Now
                 </button>
             </form>
@@ -347,10 +385,21 @@
                                     </td>
                                 @endif
                                 <td class="px-4 py-2">
+                                    <div class="mb-1">
+                                        @if (($row['pricing_source'] ?? 'term_schedule') === 'carry_forward')
+                                            <span class="inline-flex items-center rounded-full bg-indigo-500/15 border border-indigo-400/30 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
+                                                Carry-Forward ({{ $sourceTerm }})
+                                            </span>
+                                        @else
+                                            <span class="inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                                                {{ $targetTerm }} Schedule
+                                            </span>
+                                        @endif
+                                    </div>
                                     <div class="flex flex-wrap gap-1">
-                                        @foreach ($row['applicable_fees'] as $feeItem)
+                                        @foreach ($row['line_items'] as $feeItem)
                                             <span class="inline-flex items-center rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                                                {{ $feeItem->label }} (${{ number_format((float) $feeItem->amount, 2) }})
+                                                {{ $feeItem['label'] }} (${{ number_format((float) $feeItem['line_total'], 2) }})
                                             </span>
                                         @endforeach
                                     </div>
@@ -436,6 +485,14 @@
             if (modeEl) {
                 modeEl.addEventListener('change', syncModeVisibility);
                 syncModeVisibility();
+            }
+
+            const pricingModeEl = document.getElementById('pricing_mode');
+            const carryForwardBox = document.getElementById('carry-forward-forms-box');
+            if (pricingModeEl && carryForwardBox) {
+                pricingModeEl.addEventListener('change', function () {
+                    carryForwardBox.classList.toggle('hidden', pricingModeEl.value !== 'hybrid_carry_forward');
+                });
             }
 
             if (targetTermEl && sourceTermEl) {

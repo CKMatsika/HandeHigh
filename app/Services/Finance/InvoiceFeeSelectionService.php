@@ -101,15 +101,33 @@ class InvoiceFeeSelectionService
             return true;
         }
 
-        if (blank($studentGrade)) {
+        if (blank($studentGrade) && blank($studentClassName)) {
             return false;
         }
 
+        $feeGradeClean = mb_strtolower(trim((string) $fee->grade), 'UTF-8');
+        $studentClassClean = filled($studentClassName) ? mb_strtolower(trim((string) $studentClassName), 'UTF-8') : '';
+        $combinedGradeClass = filled($studentGrade) && filled($studentClassName)
+            ? mb_strtolower(trim((string) $studentGrade) . ' ' . trim((string) $studentClassName), 'UTF-8')
+            : '';
+
+        // Direct stream/class match (e.g. "Lower 6 Sciences", "Upper 6 Sciences", "Form 3 South", "Form 4 West")
+        if ($studentClassClean !== '' && $feeGradeClean === $studentClassClean) {
+            return true;
+        }
+        if ($combinedGradeClass !== '' && $feeGradeClean === $combinedGradeClass) {
+            return true;
+        }
+
         $feeClass = $this->classMapping->resolveClass($fee->school_id, $fee->grade, $studentGrade, $fee->academic_year);
-        if ($feeClass && mb_strtolower(trim($feeClass->name), 'UTF-8') === mb_strtolower(trim($fee->grade), 'UTF-8')) {
-            return filled($studentClassName)
-                && mb_strtolower(trim($studentClassName), 'UTF-8') === mb_strtolower(trim($feeClass->name), 'UTF-8')
+        if ($feeClass && mb_strtolower(trim($feeClass->name), 'UTF-8') === $feeGradeClean) {
+            return $studentClassClean !== ''
+                && $studentClassClean === mb_strtolower(trim($feeClass->name), 'UTF-8')
                 && $this->classMapping->gradesMatch($feeClass->grade, $studentGrade);
+        }
+
+        if (blank($studentGrade)) {
+            return false;
         }
 
         $feeGrade = $feeClass?->grade
