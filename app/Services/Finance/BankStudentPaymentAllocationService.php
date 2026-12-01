@@ -24,6 +24,18 @@ class BankStudentPaymentAllocationService
 
     private const TERM_ONE_VALUES = ['Term 1', 'Term1', 'First Term', '1'];
 
+    private const ALLOWED_TERM_VALUES = [
+        'Term 1', 'Term1', 'First Term', '1',
+        'Term 2', 'Term2', 'Second Term', '2',
+        'Term 3', 'Term3', 'Third Term', '3',
+    ];
+
+    private const TERM_VARIATIONS = [
+        'Term 1' => ['Term 1', 'Term1', 'First Term', '1'],
+        'Term 2' => ['Term 2', 'Term2', 'Second Term', '2'],
+        'Term 3' => ['Term 3', 'Term3', 'Third Term', '3'],
+    ];
+
     public function pendingQuery(int $schoolId, int $accountId)
     {
         $query = $this->reviewableQuery($schoolId, $accountId);
@@ -235,27 +247,35 @@ class BankStudentPaymentAllocationService
             ->orderBy('last_name')->orderBy('first_name')->limit(15)->get();
     }
 
-    public function openTermOneInvoicesQuery(int $schoolId, int $studentId)
+    public function openTermOneInvoicesQuery(int $schoolId, int $studentId, ?string $term = null)
     {
+        $terms = $term && isset(self::TERM_VARIATIONS[$term])
+            ? self::TERM_VARIATIONS[$term]
+            : self::ALLOWED_TERM_VALUES;
+
         return Invoice::query()
             ->select(['id', 'school_id', 'student_id', 'number', 'academic_year', 'term', 'total_amount', 'balance', 'status', 'issued_at'])
             ->where('school_id', $schoolId)
             ->where('student_id', $studentId)
             ->where('academic_year', '2026')
-            ->whereIn('term', self::TERM_ONE_VALUES)
+            ->whereIn('term', $terms)
             ->whereNotIn('status', ['cancelled', 'void', 'deleted'])
             ->where('balance', '>', 0)
             ->orderBy('issued_at')->orderBy('id');
     }
 
-    public function paidTermOneInvoicesQuery(int $schoolId, int $studentId)
+    public function paidTermOneInvoicesQuery(int $schoolId, int $studentId, ?string $term = null)
     {
+        $terms = $term && isset(self::TERM_VARIATIONS[$term])
+            ? self::TERM_VARIATIONS[$term]
+            : self::ALLOWED_TERM_VALUES;
+
         return Invoice::query()
             ->select(['id', 'school_id', 'student_id', 'number', 'academic_year', 'term', 'total_amount', 'balance', 'status', 'issued_at'])
             ->where('school_id', $schoolId)
             ->where('student_id', $studentId)
             ->where('academic_year', '2026')
-            ->whereIn('term', self::TERM_ONE_VALUES)
+            ->whereIn('term', $terms)
             ->whereNotIn('status', ['cancelled', 'void', 'deleted'])
             ->where('balance', '<=', 0)
             ->orderByDesc('issued_at')->orderByDesc('id');
@@ -285,15 +305,15 @@ class BankStudentPaymentAllocationService
                 $invoice = Invoice::where('school_id', $transaction->school_id)
                     ->where('student_id', $student->id)->lockForUpdate()->findOrFail($invoiceId);
 
-                if ((string) $invoice->academic_year !== '2026' || ! in_array($invoice->term, self::TERM_ONE_VALUES, true)) {
-                    throw ValidationException::withMessages(['invoice' => 'Only the selected student’s Term 1 2026 invoice can be used.']);
+                if ((string) $invoice->academic_year !== '2026' || ! in_array($invoice->term, self::ALLOWED_TERM_VALUES, true)) {
+                    throw ValidationException::withMessages(['invoice' => 'Only the selected student’s 2026 invoice (Term 1, Term 2, or Term 3) can be used.']);
                 }
                 if (in_array(strtolower((string) $invoice->status), ['cancelled', 'void', 'deleted'], true) || $this->cents($invoice->balance) <= 0) {
                     throw ValidationException::withMessages(['invoice' => 'The selected invoice is not open for payment.']);
                 }
             } else {
                 if ($this->openTermOneInvoicesQuery((int) $transaction->school_id, (int) $student->id)->exists()) {
-                    throw ValidationException::withMessages(['invoice' => 'This student still has an open Term 1 2026 invoice. Select that invoice instead (any overpayment is automatically recorded as advance credit).']);
+                    throw ValidationException::withMessages(['invoice' => 'This student still has an open 2026 invoice. Select that invoice instead (any overpayment is automatically recorded as advance credit).']);
                 }
             }
 

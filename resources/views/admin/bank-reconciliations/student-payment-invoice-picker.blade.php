@@ -5,7 +5,7 @@
     <div>
         <p class="text-xs text-slate-400"><a class="text-indigo-300 hover:text-indigo-200" href="{{ route('admin.bank-reconciliations.index') }}">Bank Reconciliations</a> / <a class="text-indigo-300 hover:text-indigo-200" href="{{ $queue === 'deferred' ? route('admin.bank-reconciliations.student-payment-allocation.deferred', ['account_id' => $account->id, 'page' => request('page', 1)]) : route('admin.bank-reconciliations.student-payment-allocation', ['account_id' => $account->id, 'page' => request('page', 1)]) }}">{{ $queue === 'deferred' ? 'Deferred Payment Allocations' : 'Payment Allocation' }}</a> / Choose Invoice</p>
         <h1 class="mt-1 text-xl font-semibold text-white">Choose an invoice for {{ trim($student->first_name . ' ' . $student->other_names . ' ' . $student->last_name) }}</h1>
-        <p class="mt-1 text-sm text-slate-400">This list is limited to this student’s outstanding Term 1 2026 invoices. Selecting one returns you to the same imported payment card.</p>
+        <p class="mt-1 text-sm text-slate-400">This list shows this student’s outstanding 2026 invoices (Term 1, Term 2, and Term 3). Selecting one returns you to the same imported payment card.</p>
     </div>
 
     <section class="rounded-xl border border-slate-800 bg-slate-900 p-4">
@@ -28,9 +28,9 @@
     </form>
 
     <div class="overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
-        <div class="border-b border-slate-800 px-4 py-3 text-sm font-medium text-slate-200">{{ $invoices->total() }} outstanding Term 1 2026 invoice(s)</div>
+        <div class="border-b border-slate-800 px-4 py-3 text-sm font-medium text-slate-200">{{ $invoices->total() }} outstanding 2026 invoice(s)</div>
         @if($invoices->isEmpty())
-            <div class="p-8 text-center text-sm text-slate-400">No outstanding Term 1 2026 invoices were found for this student{{ request('q') ? ' with that invoice number' : '' }}.</div>
+            <div class="p-8 text-center text-sm text-slate-400">No outstanding 2026 invoices were found for this student{{ request('q') ? ' with that invoice number' : '' }}.</div>
             @if(! $hasAnyOpenTermOneInvoice)
                 @php
                     $advanceUrl = $queue === 'deferred'
@@ -40,16 +40,16 @@
                 <div class="border-t border-slate-800 bg-slate-950/60 p-5">
                     @if($paidTermOneInvoices->isNotEmpty())
                         <div class="mb-4 rounded-xl border border-emerald-800/70 bg-emerald-950/30 p-3.5 text-xs text-emerald-200">
-                            <p class="font-semibold">Term 1 2026 invoice already cleared ($0.00 balance)</p>
+                            <p class="font-semibold">2026 invoice(s) already cleared ($0.00 balance)</p>
                             <p class="mt-1 text-emerald-200/80">
                                 Paid invoice(s): {{ $paidTermOneInvoices->pluck('number')->implode(', ') }}. You can safely allocate this ${{ number_format((float) $bankTransaction->amount, 2) }} payment as a Student Advance Credit (Prepaid Fees) for future terms.
                             </p>
                         </div>
                     @else
                         <div class="mb-4 rounded-xl border border-amber-700/70 bg-amber-950/40 p-3.5 text-xs text-amber-200">
-                            <p class="font-semibold">No Term 1 2026 invoice exists for this student yet</p>
+                            <p class="font-semibold">No 2026 invoice exists for this student yet</p>
                             <p class="mt-1 text-amber-200/80">
-                                If this student still owes Term 1 fees, create their invoice from Student Management first. Otherwise, if this is genuinely a prepayment, you can allocate it as Advance Credit below.
+                                If this student still owes 2026 fees, create their invoice from Student Management first. Otherwise, if this is genuinely a prepayment, you can allocate it as Advance Credit below.
                             </p>
                         </div>
                     @endif

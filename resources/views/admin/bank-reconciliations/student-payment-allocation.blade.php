@@ -6,7 +6,7 @@
         <div>
             <p class="text-xs text-slate-400"><a class="text-indigo-300 hover:text-indigo-200" href="{{ route('admin.bank-reconciliations.index') }}">Bank Reconciliations</a> / Student Payment Allocation</p>
             <h1 class="mt-1 text-xl font-semibold text-slate-50">{{ $deferredMode ? 'Deferred Student Payment Allocations' : 'Review Student Payment Allocations' }}</h1>
-            <p class="mt-1 max-w-3xl text-sm text-slate-400">Review imported student-register credits, verify the student and Term 1 2026 invoice, then post up to five payments at a time. Posting creates the ERP receipt, allocation, journal and cashbook match.</p>
+            <p class="mt-1 max-w-3xl text-sm text-slate-400">Review imported student-register credits, verify the student and 2026 invoice (Term 1, Term 2, or Term 3), then post up to five payments at a time. Posting creates the ERP receipt, allocation, journal and cashbook match.</p>
         </div>
         <div class="flex flex-wrap gap-2">
             @if($deferredMode)
