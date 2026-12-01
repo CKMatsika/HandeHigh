@@ -28,12 +28,18 @@
     </head>
     <body class="erp-app min-h-screen bg-slate-950 text-slate-100 antialiased">
         <div class="erp-shell min-h-screen flex bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
-            <aside class="erp-sidebar hidden md:flex w-64 shrink-0 h-screen sticky top-0 flex-col border-r border-slate-800 bg-slate-950/80 backdrop-blur-xl">
-                <div class="h-16 flex items-center px-6 border-b border-slate-800">
+            <div id="erpSidebarBackdrop" class="erp-sidebar-backdrop" onclick="closeMobileSidebar()" aria-hidden="true"></div>
+            <aside id="erpSidebar" class="erp-sidebar hidden md:flex w-64 shrink-0 h-screen sticky top-0 flex-col border-r border-slate-800 bg-slate-950/80 backdrop-blur-xl">
+                <div class="h-16 flex items-center justify-between px-6 border-b border-slate-800">
                     <span class="inline-flex items-center gap-2">
                         <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500 text-xs font-bold tracking-tight">SE</span>
                         <span class="text-sm font-semibold tracking-tight">School ERP</span>
                     </span>
+                    <button type="button" onclick="closeMobileSidebar()" aria-label="Close navigation menu" class="md:hidden inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-700 bg-slate-900/90 text-slate-300 hover:text-white hover:bg-slate-800 transition">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                        </svg>
+                    </button>
                 </div>
                 <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-1 text-sm">
                     <a href="{{ route('dashboard') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('dashboard') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
@@ -867,10 +873,17 @@
             </aside>
 
             <div class="flex-1 flex flex-col min-w-0 min-h-screen">
-                <header class="erp-topbar h-16 border-b border-slate-800 flex items-center justify-between px-4 lg:px-8 bg-slate-950/70 backdrop-blur-xl">
-                    <div class="flex flex-col">
-                        <span class="text-xs uppercase tracking-[0.2em] text-slate-500">Control Center</span>
-                        <span class="text-sm font-semibold text-slate-50">{{ $user?->school?->name ?? 'Multi-School ERP' }}</span>
+                <header class="erp-topbar h-16 border-b border-slate-800 flex items-center justify-between gap-3 px-4 lg:px-8 bg-slate-950/70 backdrop-blur-xl">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <button type="button" id="erpMobileMenuBtn" onclick="toggleMobileSidebar()" aria-label="Open navigation menu" aria-controls="erpSidebar" aria-expanded="false" class="md:hidden inline-flex items-center justify-center h-10 w-10 shrink-0 rounded-lg border border-slate-700 bg-slate-900/90 text-slate-100 hover:bg-slate-800 transition">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+                            </svg>
+                        </button>
+                        <div class="flex flex-col min-w-0">
+                            <span class="text-[10px] sm:text-xs uppercase tracking-[0.2em] text-slate-500 truncate">Control Center</span>
+                            <span class="text-sm font-semibold text-slate-50 truncate">{{ $user?->school?->name ?? 'Multi-School ERP' }}</span>
+                        </div>
                     </div>
                     @if($user)
                         <div class="flex items-center gap-4">
@@ -1029,6 +1042,48 @@
                     toggleMenu('teacher-portal');
                 } else if (currentRoute.includes('/ict')) {
                     toggleMenu('ict');
+                }
+            });
+            function openMobileSidebar() {
+                var sidebar = document.getElementById('erpSidebar');
+                var backdrop = document.getElementById('erpSidebarBackdrop');
+                var btn = document.getElementById('erpMobileMenuBtn');
+                if (!sidebar) return;
+                sidebar.classList.add('erp-sidebar-open');
+                if (backdrop) backdrop.classList.add('erp-sidebar-backdrop-open');
+                if (btn) btn.setAttribute('aria-expanded', 'true');
+                document.body.classList.add('erp-no-scroll');
+            }
+
+            function closeMobileSidebar() {
+                var sidebar = document.getElementById('erpSidebar');
+                var backdrop = document.getElementById('erpSidebarBackdrop');
+                var btn = document.getElementById('erpMobileMenuBtn');
+                if (!sidebar) return;
+                sidebar.classList.remove('erp-sidebar-open');
+                if (backdrop) backdrop.classList.remove('erp-sidebar-backdrop-open');
+                if (btn) btn.setAttribute('aria-expanded', 'false');
+                document.body.classList.remove('erp-no-scroll');
+            }
+
+            function toggleMobileSidebar() {
+                var sidebar = document.getElementById('erpSidebar');
+                if (sidebar && sidebar.classList.contains('erp-sidebar-open')) {
+                    closeMobileSidebar();
+                } else {
+                    openMobileSidebar();
+                }
+            }
+
+            document.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape') {
+                    closeMobileSidebar();
+                }
+            });
+
+            window.addEventListener('resize', function() {
+                if (window.innerWidth >= 768) {
+                    closeMobileSidebar();
                 }
             });
         </script>
