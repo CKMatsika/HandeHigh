@@ -130,9 +130,34 @@
 
     <div class="ms-table-card">
         @if($invoices->count())
+            {{-- Bulk Selection Action Bar --}}
+            <div id="bulkDeleteBar" class="hidden mb-3 rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div class="flex flex-wrap items-center gap-3 text-slate-200">
+                    <span id="bulkSelectedSummary" class="font-semibold text-rose-200">0 selected</span>
+                    @if(($deletableMatchingCount ?? 0) > 0)
+                        <button type="button" id="selectAllMatchingBtn" onclick="toggleSelectAllMatching()"
+                                class="hidden rounded-full border border-amber-400/50 bg-amber-500/15 px-3 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 transition">
+                            Select all {{ number_format($deletableMatchingCount) }} unpaid invoices matching current filter
+                        </button>
+                    @endif
+                    <button type="button" onclick="clearBulkSelection()" class="text-[11px] text-slate-400 hover:text-slate-200 underline">
+                        Clear selection
+                    </button>
+                </div>
+                <button type="button" onclick="openBulkDeleteModal()"
+                        class="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 transition">
+                    Delete Selected Invoices
+                </button>
+            </div>
+
             <div class="ms-table-scroll"><table class="min-w-full text-xs text-slate-100 ms-table">
                 <thead>
                     <tr class="border-b border-slate-800 text-slate-400">
+                        <th class="py-2 pr-2 w-8 text-left">
+                            <input type="checkbox" id="selectAllPageCheckbox" onclick="toggleSelectAllPage(this)"
+                                   title="Select all unpaid invoices on this page"
+                                   class="rounded border-slate-600 bg-slate-800 text-rose-500 focus:ring-rose-500">
+                        </th>
                         <th class="text-left py-2 font-medium">Invoice</th>
                         <th class="text-left py-2 font-medium">Student</th>
                         <th class="text-left py-2 font-medium">Guardian</th>
@@ -144,7 +169,21 @@
                 </thead>
                 <tbody>
                     @foreach($invoices as $invoice)
+                        @php
+                            $rowPaidTotal = (float) ($invoice->allocated_paid_sum ?? 0);
+                            $rowCanDelete = $rowPaidTotal <= 0.0001;
+                        @endphp
                         <tr class="border-b border-slate-800/70">
+                            <td class="py-2 pr-2 align-middle">
+                                @if($rowCanDelete)
+                                    <input type="checkbox" value="{{ $invoice->id }}"
+                                           class="invoice-row-checkbox rounded border-slate-600 bg-slate-800 text-rose-500 focus:ring-rose-500"
+                                           onchange="updateBulkSelectionUI()">
+                                @else
+                                    <input type="checkbox" disabled title="Cannot bulk delete: payment recorded"
+                                           class="rounded border-slate-800 bg-slate-900 opacity-30 cursor-not-allowed">
+                                @endif
+                            </td>
                             <td class="py-2 align-middle">
                                 <div class="font-medium">{{ $invoice->number }}</div>
                                 <div class="text-[11px] text-slate-400">Issued {{ $invoice->issued_at?->format('Y-m-d') }}</div>
@@ -324,6 +363,77 @@
         </div>
     </div>
 
+    {{-- Bulk Delete Confirmation Modal --}}
+    <div id="bulkDeleteModal" class="fixed inset-0 z-50 hidden overflow-y-auto" aria-labelledby="bulk-modal-title" role="dialog" aria-modal="true">
+        <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+            <div class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity" onclick="closeBulkDeleteModal()"></div>
+            <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
+
+            <div class="relative inline-block align-bottom bg-slate-900 border border-rose-500/40 rounded-2xl text-left overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
+                <div class="p-6">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="w-10 h-10 rounded-full bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                            </svg>
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-semibold text-slate-100" id="bulk-modal-title">Bulk Delete Unpaid Invoices</h3>
+                            <p id="bulkModalCountText" class="text-xs text-rose-300 mt-0.5">—</p>
+                        </div>
+                    </div>
+
+                    <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-[11px] text-slate-300 space-y-1 mb-4">
+                        <p>• Permanently deletes the selected <strong>unpaid</strong> invoices and their line items.</p>
+                        <p>• Removes all linked <strong>Journal Batches, Journal Entries, Ledger Entries</strong>, and reverses <strong>Account Balances</strong> so your General Ledger stays balanced.</p>
+                        <p>• Invoices with any <strong>payments or scholarships</strong> are automatically protected and skipped.</p>
+                        <p>• A complete record is saved to the <strong>Audit Trail</strong>.</p>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="bulk_deletion_reason" class="block text-xs font-medium text-slate-300 mb-1">
+                            Reason for Bulk Deletion <span class="text-rose-400">*</span>
+                        </label>
+                        <textarea id="bulk_deletion_reason" rows="2" required
+                                  placeholder="e.g., Re-invoicing Term 2 with corrected Form 1-2, Form 3-4 Science, and Form 5-6 stream fee structures"
+                                  class="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-rose-500 focus:outline-none"></textarea>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="bulk_confirm_word" class="block text-xs font-medium text-slate-300 mb-1">
+                            Type <span class="font-mono font-bold text-rose-400">DELETE</span> to confirm <span class="text-rose-400">*</span>
+                        </label>
+                        <input id="bulk_confirm_word" type="text" autocomplete="off" placeholder="Type DELETE"
+                               class="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-rose-500 focus:outline-none">
+                    </div>
+
+                    <div id="bulkDeleteProgress" class="hidden rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2 mt-3">
+                        <div class="flex items-center justify-between text-[11px]">
+                            <span id="bulkProgressLabel" class="text-rose-300 font-medium">Deleting in batches...</span>
+                            <span id="bulkProgressStats" class="font-mono text-slate-300">0 / 0</span>
+                        </div>
+                        <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                            <div id="bulkProgressBar" class="h-full bg-rose-500 transition-all duration-300" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <div id="bulkDeleteError" class="hidden mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"></div>
+                </div>
+
+                <div class="bg-slate-950/50 px-6 py-3 border-t border-slate-800 flex justify-end gap-2">
+                    <button type="button" id="bulkCancelBtn" onclick="closeBulkDeleteModal()"
+                            class="rounded-full border border-slate-700 bg-slate-800 px-4 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white transition">
+                        Cancel
+                    </button>
+                    <button type="button" id="bulkConfirmBtn" onclick="runBulkDelete()"
+                            class="rounded-full bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 transition">
+                        Confirm &amp; Bulk Delete
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
         function openDeleteInvoiceModal(actionUrl, invoiceNumber, studentName, amount, period) {
             const form = document.getElementById('deleteInvoiceForm');
@@ -340,9 +450,235 @@
             document.getElementById('deleteInvoiceModal').classList.add('hidden');
         }
 
+        // Bulk Select & Delete state
+        const deletableMatchingTotal = {{ (int) ($deletableMatchingCount ?? 0) }};
+        const currentFilters = @json([
+            'search' => $search,
+            'status' => $status,
+            'academic_year' => $academicYear,
+            'term' => $term,
+            'min_amount' => $minAmount,
+            'max_amount' => $maxAmount,
+        ]);
+        let selectAllMatching = false;
+        let bulkDeleteRunning = false;
+
+        function getSelectedRowIds() {
+            return Array.from(document.querySelectorAll('.invoice-row-checkbox:checked')).map(cb => Number(cb.value));
+        }
+
+        function toggleSelectAllPage(masterCheckbox) {
+            selectAllMatching = false;
+            document.querySelectorAll('.invoice-row-checkbox').forEach(cb => {
+                cb.checked = masterCheckbox.checked;
+            });
+            updateBulkSelectionUI();
+        }
+
+        function toggleSelectAllMatching() {
+            selectAllMatching = !selectAllMatching;
+            updateBulkSelectionUI();
+        }
+
+        function clearBulkSelection() {
+            selectAllMatching = false;
+            const master = document.getElementById('selectAllPageCheckbox');
+            if (master) master.checked = false;
+            document.querySelectorAll('.invoice-row-checkbox').forEach(cb => {
+                cb.checked = false;
+            });
+            updateBulkSelectionUI();
+        }
+
+        function updateBulkSelectionUI() {
+            const allBoxes = Array.from(document.querySelectorAll('.invoice-row-checkbox'));
+            const checkedIds = getSelectedRowIds();
+            const bar = document.getElementById('bulkDeleteBar');
+            const summary = document.getElementById('bulkSelectedSummary');
+            const master = document.getElementById('selectAllPageCheckbox');
+            const matchBtn = document.getElementById('selectAllMatchingBtn');
+
+            if (checkedIds.length === 0) {
+                selectAllMatching = false;
+                if (bar) bar.classList.add('hidden');
+                if (master) master.checked = false;
+                return;
+            }
+
+            if (bar) bar.classList.remove('hidden');
+            if (master) master.checked = allBoxes.length > 0 && checkedIds.length === allBoxes.length;
+
+            if (selectAllMatching) {
+                if (summary) summary.textContent = 'All ' + deletableMatchingTotal.toLocaleString() + ' unpaid invoices matching current filter selected';
+                if (matchBtn) {
+                    matchBtn.classList.remove('hidden');
+                    matchBtn.textContent = 'Switch back to ' + checkedIds.length + ' on this page only';
+                }
+            } else {
+                if (summary) summary.textContent = checkedIds.length.toLocaleString() + ' unpaid invoice(s) selected on this page';
+                if (matchBtn) {
+                    if (allBoxes.length > 0 && checkedIds.length === allBoxes.length && deletableMatchingTotal > checkedIds.length) {
+                        matchBtn.classList.remove('hidden');
+                        matchBtn.textContent = 'Select all ' + deletableMatchingTotal.toLocaleString() + ' unpaid invoices matching current filter';
+                    } else {
+                        matchBtn.classList.add('hidden');
+                    }
+                }
+            }
+        }
+
+        function openBulkDeleteModal() {
+            const checkedIds = getSelectedRowIds();
+            if (!selectAllMatching && checkedIds.length === 0) return;
+
+            const count = selectAllMatching ? deletableMatchingTotal : checkedIds.length;
+            const filterBits = [];
+            if (currentFilters.academic_year) filterBits.push('Year: ' + currentFilters.academic_year);
+            if (currentFilters.term) filterBits.push('Term: ' + currentFilters.term);
+            if (currentFilters.status) filterBits.push('Status: ' + currentFilters.status);
+            if (currentFilters.min_amount !== null && currentFilters.min_amount !== '') filterBits.push('Min: $' + currentFilters.min_amount);
+            if (currentFilters.max_amount !== null && currentFilters.max_amount !== '') filterBits.push('Max: $' + currentFilters.max_amount);
+            if (currentFilters.search) filterBits.push('Search: "' + currentFilters.search + '"');
+
+            const scopeLabel = selectAllMatching
+                ? 'All ' + count.toLocaleString() + ' unpaid invoice(s)' + (filterBits.length ? ' (' + filterBits.join(', ') + ')' : ' (ALL FILTERS OPEN!)')
+                : count.toLocaleString() + ' selected unpaid invoice(s) on this page';
+
+            document.getElementById('bulkModalCountText').textContent = scopeLabel;
+            document.getElementById('bulk_deletion_reason').value = '';
+            document.getElementById('bulk_confirm_word').value = '';
+            document.getElementById('bulkDeleteError').classList.add('hidden');
+            document.getElementById('bulkDeleteProgress').classList.add('hidden');
+            document.getElementById('bulkConfirmBtn').disabled = false;
+            document.getElementById('bulkConfirmBtn').textContent = 'Confirm & Bulk Delete';
+            document.getElementById('bulkDeleteModal').classList.remove('hidden');
+        }
+
+        function closeBulkDeleteModal() {
+            if (bulkDeleteRunning) return;
+            document.getElementById('bulkDeleteModal').classList.add('hidden');
+        }
+
+        async function runBulkDelete() {
+            if (bulkDeleteRunning) return;
+
+            const reason = (document.getElementById('bulk_deletion_reason').value || '').trim();
+            const confirmWord = (document.getElementById('bulk_confirm_word').value || '').trim();
+            const errBox = document.getElementById('bulkDeleteError');
+
+            if (reason.length < 3) {
+                errBox.textContent = 'Please enter a brief reason for bulk deletion (at least 3 characters).';
+                errBox.classList.remove('hidden');
+                return;
+            }
+            if (confirmWord !== 'DELETE') {
+                errBox.textContent = 'Please type DELETE in all caps to confirm.';
+                errBox.classList.remove('hidden');
+                return;
+            }
+
+            errBox.classList.add('hidden');
+            bulkDeleteRunning = true;
+
+            const confirmBtn = document.getElementById('bulkConfirmBtn');
+            const cancelBtn = document.getElementById('bulkCancelBtn');
+            const progressBox = document.getElementById('bulkDeleteProgress');
+            const progressLabel = document.getElementById('bulkProgressLabel');
+            const progressStats = document.getElementById('bulkProgressStats');
+            const progressBar = document.getElementById('bulkProgressBar');
+
+            confirmBtn.disabled = true;
+            cancelBtn.disabled = true;
+            confirmBtn.textContent = 'Deleting...';
+            progressBox.classList.remove('hidden');
+
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+            const endpoint = @json(route('admin.invoices.bulk-destroy'));
+            let pendingIds = selectAllMatching ? [] : getSelectedRowIds();
+            const totalTarget = selectAllMatching ? deletableMatchingTotal : pendingIds.length;
+            let totalDeleted = 0;
+            let totalAmount = 0;
+
+            try {
+                while (true) {
+                    const payload = {
+                        deletion_reason: reason,
+                        select_all_matching: selectAllMatching ? 1 : 0,
+                        batch_limit: 50,
+                        search: currentFilters.search || '',
+                        status: currentFilters.status || '',
+                        academic_year: currentFilters.academic_year || '',
+                        term: currentFilters.term || '',
+                        min_amount: currentFilters.min_amount !== null ? currentFilters.min_amount : '',
+                        max_amount: currentFilters.max_amount !== null ? currentFilters.max_amount : '',
+                    };
+
+                    if (!selectAllMatching) {
+                        if (pendingIds.length === 0) break;
+                        payload.invoice_ids = pendingIds.slice(0, 50);
+                    }
+
+                    const res = await fetch(endpoint, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                        credentials: 'same-origin',
+                        body: JSON.stringify(payload),
+                    });
+
+                    if (!res.ok) {
+                        let msg = 'Server returned HTTP ' + res.status;
+                        try {
+                            const j = await res.json();
+                            if (j.message) msg = j.message;
+                        } catch (_) {}
+                        throw new Error(msg);
+                    }
+
+                    const data = await res.json();
+                    const batchDeleted = Number(data.deleted || 0);
+                    totalDeleted += batchDeleted;
+                    totalAmount += Number(data.deleted_amount || 0);
+
+                    if (!selectAllMatching) {
+                        const doneSet = new Set((data.deleted_ids || []).map(Number));
+                        pendingIds = pendingIds.filter(id => !doneSet.has(Number(id)));
+                    }
+
+                    const remaining = selectAllMatching ? Number(data.remaining || 0) : pendingIds.length;
+                    const pct = totalTarget > 0 ? Math.min(100, Math.round((totalDeleted / totalTarget) * 100)) : 100;
+                    progressBar.style.width = pct + '%';
+                    progressStats.textContent = totalDeleted.toLocaleString() + ' / ' + totalTarget.toLocaleString() + ' (' + pct + '%)';
+                    progressLabel.textContent = remaining > 0
+                        ? 'Deleted ' + totalDeleted.toLocaleString() + ' invoice(s) ($' + totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ') — ' + remaining.toLocaleString() + ' remaining...'
+                        : 'Done! Deleted ' + totalDeleted.toLocaleString() + ' invoice(s) totaling $' + totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '. Refreshing...';
+
+                    if (remaining <= 0 || batchDeleted === 0) {
+                        break;
+                    }
+                }
+
+                setTimeout(function () {
+                    window.location.reload();
+                }, 900);
+            } catch (err) {
+                bulkDeleteRunning = false;
+                confirmBtn.disabled = false;
+                cancelBtn.disabled = false;
+                confirmBtn.textContent = 'Retry Remaining';
+                errBox.textContent = 'Bulk delete interrupted after deleting ' + totalDeleted + ' invoice(s): ' + (err && err.message ? err.message : 'Network error');
+                errBox.classList.remove('hidden');
+            }
+        }
+
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') {
                 closeDeleteInvoiceModal();
+                closeBulkDeleteModal();
             }
         });
     </script>

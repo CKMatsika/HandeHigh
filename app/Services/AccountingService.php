@@ -227,6 +227,54 @@ class AccountingService
     }
 
     /**
+     * Safely remove a journal batch, reversing its AccountBalance impact if posted.
+     */
+    public function removePostedJournalBatch(JournalBatch $batch): void
+    {
+        $entries = $batch->entries()->get();
+
+        if ($batch->status === 'posted' && $entries->isNotEmpty()) {
+            $year = date('Y', strtotime((string) $batch->transaction_date));
+            $month = (int) date('m', strtotime((string) $batch->transaction_date));
+
+            $accountIds = $entries->pluck('account_id')->unique()->all();
+            $accountsById = Account::whereIn('id', $accountIds)->get(['id', 'type'])->keyBy('id');
+
+            foreach ($entries as $entry) {
+                $balance = AccountBalance::where([
+                    'school_id' => $batch->school_id,
+                    'account_id' => $entry->account_id,
+                    'fiscal_year' => $year,
+                    'period' => $month,
+                ])->first();
+
+                if (! $balance) {
+                    continue;
+                }
+
+                $amount = (float) $entry->amount;
+                if ($entry->entry_type === 'debit') {
+                    $balance->debit_total = max(0, (float) $balance->debit_total - $amount);
+                } else {
+                    $balance->credit_total = max(0, (float) $balance->credit_total - $amount);
+                }
+
+                $account = $accountsById->get($entry->account_id);
+                if ($account && in_array($account->type, ['asset', 'expense'], true)) {
+                    $balance->balance = (float) $balance->debit_total - (float) $balance->credit_total;
+                } else {
+                    $balance->balance = (float) $balance->credit_total - (float) $balance->debit_total;
+                }
+
+                $balance->save();
+            }
+        }
+
+        $batch->entries()->delete();
+        $batch->delete();
+    }
+
+    /**
      * Generate unique batch number
      */
     protected function generateBatchNumber(): string

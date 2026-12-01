@@ -319,22 +319,257 @@ class InvoiceController extends Controller
             // 3. Delete ledger entries
             $invoice->ledgerEntries()->delete();
 
-            // 4. Delete journal batches and their entries
+            // 4. Reverse account balances and delete journal batches + entries
             JournalBatch::where('school_id', $school->id)
-                ->where('source_type', 'invoice')
+                ->whereIn('source_type', ['invoice', 'invoice_adjustment', 'invoice_cancellation'])
                 ->where('source_id', $invoice->id)
                 ->each(function ($batch) {
-                    $batch->entries()->delete();
-                    $batch->delete();
+                    $this->accountingService->removePostedJournalBatch($batch);
                 });
 
             // 5. Delete the invoice
             $invoice->delete();
         });
 
+        \Illuminate\Support\Facades\Cache::forget("invoices_filter_options_{$school->id}");
+
         return redirect()
             ->route('admin.invoices.index')
             ->with('status', "Invoice {$invoiceNumber} was permanently removed from active listings, and the audit log trail has been recorded.");
+    }
+
+    public function bulkDestroy(Request $request)
+    {
+        $user = Auth::user();
+        $school = $this->resolveSchool($user);
+
+        if (! $school) {
+            abort(403, 'No school context available.');
+        }
+
+        if (! $user?->hasAnyRole(['super-admin', 'school-admin', 'accountant', 'bursar']) && ! $user?->can('invoices.delete')) {
+            abort(403, 'You do not have permission to delete invoices.');
+        }
+
+        $validated = $request->validate([
+            'deletion_reason' => ['required', 'string', 'min:3', 'max:500'],
+            'select_all_matching' => ['nullable', 'boolean'],
+            'invoice_ids' => ['nullable', 'array', 'max:100'],
+            'invoice_ids.*' => ['integer'],
+            'batch_limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'search' => ['nullable', 'string'],
+            'status' => ['nullable', 'string'],
+            'academic_year' => ['nullable', 'string'],
+            'term' => ['nullable', 'string'],
+            'min_amount' => ['nullable', 'numeric'],
+            'max_amount' => ['nullable', 'numeric'],
+        ]);
+
+        $reason = trim((string) $validated['deletion_reason']);
+        $selectAllMatching = $request->boolean('select_all_matching');
+        $batchLimit = (int) ($validated['batch_limit'] ?? 50);
+
+        $hasSponsorClaimsTable = \Illuminate\Support\Facades\Schema::hasTable('sponsor_claims');
+        $hasScholarshipAppsTable = \Illuminate\Support\Facades\Schema::hasTable('scholarship_applications');
+
+        $applyDeletableGuards = function ($q) use ($hasSponsorClaimsTable, $hasScholarshipAppsTable) {
+            $q->whereDoesntHave('allocations', fn ($aq) => $aq->where('amount', '>', 0));
+            if ($hasScholarshipAppsTable) {
+                $q->whereDoesntHave('scholarshipApplications');
+            }
+            if ($hasSponsorClaimsTable) {
+                $q->whereDoesntHave('sponsorClaims');
+            }
+        };
+
+        if ($selectAllMatching) {
+            $baseQuery = $this->buildFilteredInvoiceQuery($request, $school);
+            $applyDeletableGuards($baseQuery);
+
+            $totalDeletableBefore = (clone $baseQuery)->count();
+            $invoicesToDelete = (clone $baseQuery)
+                ->orderBy('id')
+                ->limit($batchLimit)
+                ->get(['id', 'school_id', 'student_id', 'number', 'academic_year', 'term', 'total_amount', 'balance', 'status']);
+        } else {
+            $requestedIds = array_values(array_unique(array_map('intval', (array) ($validated['invoice_ids'] ?? []))));
+            if (empty($requestedIds)) {
+                return response()->json(['message' => 'No invoices selected for deletion.'], 422);
+            }
+
+            $baseQuery = Invoice::where('school_id', $school->id)->whereIn('id', $requestedIds);
+            $applyDeletableGuards($baseQuery);
+
+            $totalDeletableBefore = (clone $baseQuery)->count();
+            $invoicesToDelete = (clone $baseQuery)
+                ->orderBy('id')
+                ->limit($batchLimit)
+                ->get(['id', 'school_id', 'student_id', 'number', 'academic_year', 'term', 'total_amount', 'balance', 'status']);
+        }
+
+        if ($invoicesToDelete->isEmpty()) {
+            return response()->json([
+                'deleted' => 0,
+                'skipped' => 0,
+                'remaining' => 0,
+                'deleted_amount' => 0.0,
+                'message' => 'No eligible unpaid invoices found to delete.',
+            ]);
+        }
+
+        $deletedNumbers = [];
+        $deletedCount = 0;
+        $deletedAmount = 0.0;
+        $invoiceIds = $invoicesToDelete->pluck('id')->all();
+
+        DB::transaction(function () use (
+            $school,
+            $user,
+            $invoicesToDelete,
+            $invoiceIds,
+            $reason,
+            $selectAllMatching,
+            $request,
+            &$deletedNumbers,
+            &$deletedCount,
+            &$deletedAmount
+        ) {
+            // 1. Reverse AccountBalance & delete all linked JournalBatches + JournalEntries
+            $batches = JournalBatch::where('school_id', $school->id)
+                ->whereIn('source_type', ['invoice', 'invoice_adjustment', 'invoice_cancellation'])
+                ->whereIn('source_id', $invoiceIds)
+                ->get();
+
+            foreach ($batches as $batch) {
+                $this->accountingService->removePostedJournalBatch($batch);
+            }
+
+            // 2. Delete InvoiceItems & LedgerEntries in bulk
+            InvoiceItem::where('school_id', $school->id)->whereIn('invoice_id', $invoiceIds)->delete();
+            LedgerEntry::where('school_id', $school->id)->whereIn('invoice_id', $invoiceIds)->delete();
+
+            // 3. Collect audit metadata and delete invoices
+            foreach ($invoicesToDelete as $inv) {
+                $deletedNumbers[] = $inv->number;
+                $deletedAmount += (float) $inv->total_amount;
+                $deletedCount++;
+            }
+
+            Invoice::where('school_id', $school->id)->whereIn('id', $invoiceIds)->delete();
+
+            // 4. Record comprehensive AuditLog entry for this bulk deletion batch
+            AuditLog::create([
+                'school_id' => $school->id,
+                'user_id' => $user->id,
+                'action' => 'bulk_delete',
+                'module' => 'accounting',
+                'model_type' => Invoice::class,
+                'model_id' => $invoiceIds[0] ?? null,
+                'description' => "Bulk deleted {$deletedCount} unpaid invoice(s) totaling $" . number_format($deletedAmount, 2) . ". Reason: {$reason}",
+                'old_values' => [
+                    'count' => $deletedCount,
+                    'total_amount' => round($deletedAmount, 2),
+                    'select_all_matching' => $selectAllMatching,
+                    'filters' => $request->only(['search', 'status', 'academic_year', 'term', 'min_amount', 'max_amount']),
+                    'invoice_numbers' => $deletedNumbers,
+                    'deletion_reason' => $reason,
+                    'deleted_by_user_id' => $user->id,
+                    'deleted_by_name' => $user->name,
+                    'deleted_at' => now()->toDateTimeString(),
+                ],
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+        });
+
+        \Illuminate\Support\Facades\Cache::forget("invoices_filter_options_{$school->id}");
+
+        $remaining = max(0, $totalDeletableBefore - $deletedCount);
+
+        return response()->json([
+            'deleted' => $deletedCount,
+            'remaining' => $remaining,
+            'deleted_amount' => round($deletedAmount, 2),
+            'deleted_ids' => $invoiceIds,
+        ]);
+    }
+
+    private function buildFilteredInvoiceQuery(Request $request, School $school)
+    {
+        $statusOptions = ['unpaid', 'partial', 'paid', 'cancelled'];
+        $search = trim((string) $request->input('search', ''));
+        $status = $request->input('status');
+        $academicYear = trim((string) $request->input('academic_year', ''));
+        $term = trim((string) $request->input('term', ''));
+        $minAmount = $request->filled('min_amount') && is_numeric($request->input('min_amount'))
+            ? (float) $request->input('min_amount')
+            : null;
+        $maxAmount = $request->filled('max_amount') && is_numeric($request->input('max_amount'))
+            ? (float) $request->input('max_amount')
+            : null;
+
+        $query = Invoice::where('school_id', $school->id);
+
+        if ($search !== '') {
+            $searchTerms = preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+            foreach ($searchTerms as $searchTerm) {
+                $like = '%' . $searchTerm . '%';
+                $query->where(function ($match) use ($searchTerm, $like, $school) {
+                    $match->where('number', 'like', $like)
+                        ->orWhereHas('student', function ($studentQuery) use ($like, $searchTerm, $school) {
+                            $studentQuery->where('school_id', $school->id)
+                                ->where(function ($nameQuery) use ($like, $searchTerm) {
+                                    $nameQuery->where('first_name', 'like', $like)
+                                        ->orWhere('other_names', 'like', $like)
+                                        ->orWhere('last_name', 'like', $like)
+                                        ->orWhere('admission_number', 'like', $like)
+                                        ->orWhere('registration_number', 'like', $like);
+
+                                    if (ctype_digit($searchTerm)) {
+                                        $nameQuery->orWhere('id', (int) $searchTerm);
+                                    }
+                                });
+                        })
+                        ->orWhereHas('guardian', function ($guardianQuery) use ($like, $school) {
+                            $guardianQuery->where('school_id', $school->id)
+                                ->where(function ($nameQuery) use ($like) {
+                                    $nameQuery->where('first_name', 'like', $like)
+                                        ->orWhere('last_name', 'like', $like)
+                                        ->orWhere('email', 'like', $like)
+                                        ->orWhere('phone', 'like', $like);
+                                });
+                        });
+
+                    if (ctype_digit($searchTerm)) {
+                        $match->orWhere('id', (int) $searchTerm)
+                            ->orWhere('student_id', (int) $searchTerm);
+                    }
+                });
+            }
+        }
+
+        if (in_array($status, $statusOptions, true)) {
+            $query->where('status', $status);
+        }
+
+        if ($academicYear !== '') {
+            $query->where('academic_year', $academicYear);
+        }
+
+        if ($term !== '') {
+            $query->where('term', $term);
+        }
+
+        if ($minAmount !== null) {
+            $query->where('total_amount', '>=', $minAmount);
+        }
+
+        if ($maxAmount !== null) {
+            $query->where('total_amount', '<=', $maxAmount);
+        }
+
+        return $query;
     }
 
     public function cancel(Request $request, Invoice $invoice)
@@ -433,72 +668,18 @@ class InvoiceController extends Controller
             ? (string) $request->input('sort', 'newest')
             : 'newest';
 
-        $query = Invoice::with([
+        $filteredBase = $this->buildFilteredInvoiceQuery($request, $school);
+
+        $deletableMatchingCount = (clone $filteredBase)
+            ->whereDoesntHave('allocations', fn ($aq) => $aq->where('amount', '>', 0))
+            ->count();
+
+        $query = $filteredBase->with([
                 'student:id,school_id,first_name,last_name,grade,class_name,admission_number',
                 'guardian:id,school_id,first_name,last_name,email',
                 'enrollment:id,school_id,student_id,grade,class_name',
             ])
-            ->withSum('allocations as allocated_paid_sum', 'amount')
-            ->where('school_id', $school->id);
-
-        if ($search !== '') {
-            $searchTerms = preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-
-            foreach ($searchTerms as $searchTerm) {
-                $like = '%' . $searchTerm . '%';
-                $query->where(function ($match) use ($searchTerm, $like, $school) {
-                    $match->where('number', 'like', $like)
-                        ->orWhereHas('student', function ($studentQuery) use ($like, $searchTerm, $school) {
-                            $studentQuery->where('school_id', $school->id)
-                                ->where(function ($nameQuery) use ($like, $searchTerm) {
-                                    $nameQuery->where('first_name', 'like', $like)
-                                        ->orWhere('other_names', 'like', $like)
-                                        ->orWhere('last_name', 'like', $like)
-                                        ->orWhere('admission_number', 'like', $like)
-                                        ->orWhere('registration_number', 'like', $like);
-
-                                    if (ctype_digit($searchTerm)) {
-                                        $nameQuery->orWhere('id', (int) $searchTerm);
-                                    }
-                                });
-                        })
-                        ->orWhereHas('guardian', function ($guardianQuery) use ($like, $school) {
-                            $guardianQuery->where('school_id', $school->id)
-                                ->where(function ($nameQuery) use ($like) {
-                                    $nameQuery->where('first_name', 'like', $like)
-                                        ->orWhere('last_name', 'like', $like)
-                                        ->orWhere('email', 'like', $like)
-                                        ->orWhere('phone', 'like', $like);
-                                });
-                        });
-
-                    if (ctype_digit($searchTerm)) {
-                        $match->orWhere('id', (int) $searchTerm)
-                            ->orWhere('student_id', (int) $searchTerm);
-                    }
-                });
-            }
-        }
-
-        if (in_array($status, $statusOptions, true)) {
-            $query->where('status', $status);
-        }
-
-        if ($academicYear !== '') {
-            $query->where('academic_year', $academicYear);
-        }
-
-        if ($term !== '') {
-            $query->where('term', $term);
-        }
-
-        if ($minAmount !== null) {
-            $query->where('total_amount', '>=', $minAmount);
-        }
-
-        if ($maxAmount !== null) {
-            $query->where('total_amount', '<=', $maxAmount);
-        }
+            ->withSum('allocations as allocated_paid_sum', 'amount');
 
         match ($sort) {
             'amount_desc' => $query->orderByDesc('total_amount')->orderByDesc('id'),
@@ -544,6 +725,7 @@ class InvoiceController extends Controller
             'maxAmount' => $maxAmount,
             'sort' => $sort,
             'sortOptions' => $sortOptions,
+            'deletableMatchingCount' => $deletableMatchingCount,
         ]);
     }
 

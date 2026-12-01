@@ -219,6 +219,7 @@ Route::middleware(['auth'])->group(function () {
             Route::post('invoices/bulk-store', [InvoiceController::class, 'bulkStore'])->name('invoices.bulk.store');
             Route::get('invoices/auto-generate', [InvoiceController::class, 'autoGenerate'])->name('invoices.auto-generate');
             Route::post('invoices/process-auto-generate', [InvoiceController::class, 'processAutoGenerate'])->name('invoices.process-auto-generate');
+            Route::post('invoices/bulk-destroy', [InvoiceController::class, 'bulkDestroy'])->name('invoices.bulk-destroy');
             Route::get('invoices/{invoice}/print', [InvoiceController::class, 'print'])->name('invoices.print')->middleware('can:view,invoice');
             Route::post('invoices/{invoice}/cancel', [InvoiceController::class, 'cancel'])->name('invoices.cancel')->middleware('can:update,invoice');
             Route::resource('invoices', InvoiceController::class)
