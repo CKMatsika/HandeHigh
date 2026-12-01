@@ -452,14 +452,14 @@
 
         // Bulk Select & Delete state
         const deletableMatchingTotal = {{ (int) ($deletableMatchingCount ?? 0) }};
-        const currentFilters = @json([
+        const currentFilters = {!! \Illuminate\Support\Js::from([
             'search' => $search,
             'status' => $status,
             'academic_year' => $academicYear,
             'term' => $term,
             'min_amount' => $minAmount,
             'max_amount' => $maxAmount,
-        ]);
+        ]) !!};
         let selectAllMatching = false;
         let bulkDeleteRunning = false;
 
