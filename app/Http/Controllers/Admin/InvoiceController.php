@@ -418,7 +418,12 @@ class InvoiceController extends Controller
         $academicYear = trim((string) $request->input('academic_year', ''));
         $term = trim((string) $request->input('term', ''));
 
-        $query = Invoice::with(['student', 'guardian', 'enrollment', 'allocations'])
+        $query = Invoice::with([
+                'student:id,school_id,first_name,last_name,grade,class_name,admission_number',
+                'guardian:id,school_id,first_name,last_name,email',
+                'enrollment:id,school_id,student_id,grade,class_name',
+            ])
+            ->withSum('allocations as allocated_paid_sum', 'amount')
             ->where('school_id', $school->id);
 
         if ($search !== '') {
@@ -478,12 +483,24 @@ class InvoiceController extends Controller
             ->paginate(20)
             ->appends($request->only(['search', 'status', 'academic_year', 'term']));
 
-        $academicYearOptions = Invoice::where('school_id', $school->id)
-            ->whereNotNull('academic_year')->where('academic_year', '!=', '')
-            ->distinct()->orderByDesc('academic_year')->pluck('academic_year');
-        $termOptions = Invoice::where('school_id', $school->id)
-            ->whereNotNull('term')->where('term', '!=', '')
-            ->distinct()->orderBy('term')->pluck('term');
+        $filterOptions = \Illuminate\Support\Facades\Cache::remember(
+            "invoices_filter_options_{$school->id}",
+            300,
+            function () use ($school) {
+                $pairs = Invoice::where('school_id', $school->id)
+                    ->select('academic_year', 'term')
+                    ->distinct()
+                    ->get();
+
+                return [
+                    'years' => $pairs->pluck('academic_year')->filter(fn ($v) => $v !== null && $v !== '')->unique()->sortDesc()->values(),
+                    'terms' => $pairs->pluck('term')->filter(fn ($v) => $v !== null && $v !== '')->unique()->sort()->values(),
+                ];
+            }
+        );
+
+        $academicYearOptions = $filterOptions['years'];
+        $termOptions = $filterOptions['terms'];
 
         return view('admin.invoices.index', [
             'school' => $school,

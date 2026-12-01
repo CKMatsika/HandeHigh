@@ -127,7 +127,10 @@
                             </td>
                             <td class="py-2 align-middle">
                                 <div class="font-medium">{{ $invoice->student?->first_name }} {{ $invoice->student?->last_name }}</div>
-                                <div class="text-[11px] text-slate-400">{{ $invoice->student?->grade }} {{ $invoice->student?->class_name }}</div>
+                                <div class="text-[11px] text-slate-400">
+                                    {{ $invoice->student?->getRawOriginal('grade') ?: ($invoice->enrollment?->grade ?? '') }}
+                                    {{ $invoice->student?->getRawOriginal('class_name') ?: ($invoice->enrollment?->class_name ?? '') }}
+                                </div>
                             </td>
                             <td class="py-2 align-middle">
                                 @if($invoice->guardian)
@@ -190,8 +193,8 @@
                                         </form>
                                     @endif
                                     @php
-                                        $paidTotal = (float) $invoice->allocations->sum('amount');
-                                        $canDelete = $paidTotal == 0;
+                                        $paidTotal = (float) ($invoice->allocated_paid_sum ?? 0);
+                                        $canDelete = $paidTotal <= 0.0001;
                                     @endphp
                                     @if($canDelete)
                                         <button type="button" 
