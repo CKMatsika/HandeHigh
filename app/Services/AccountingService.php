@@ -59,22 +59,34 @@ class AccountingService
                 }
             }
 
-            // Generate batch number
-            $batchNumber = $this->generateBatchNumber();
+            // Create batch with retry on rare concurrent batch_number collision
+            $batch = null;
+            for ($attempt = 1; $attempt <= 5; $attempt++) {
+                $batchNumber = $this->generateBatchNumber();
 
-            // Create batch
-            $batch = JournalBatch::create([
-                'school_id' => $data['school_id'],
-                'batch_number' => $batchNumber,
-                'transaction_date' => $data['transaction_date'],
-                'reference_number' => $data['reference_number'] ?? null,
-                'description' => $data['description'],
-                'source_type' => $data['source_type'] ?? 'manual',
-                'source_id' => $data['source_id'] ?? null,
-                'status' => $data['status'] ?? 'draft',
-                'created_by' => $data['created_by'] ?? auth()->id(),
-                'notes' => $data['notes'] ?? null,
-            ]);
+                try {
+                    $batch = JournalBatch::create([
+                        'school_id' => $data['school_id'],
+                        'batch_number' => $batchNumber,
+                        'transaction_date' => $data['transaction_date'],
+                        'reference_number' => $data['reference_number'] ?? null,
+                        'description' => $data['description'],
+                        'source_type' => $data['source_type'] ?? 'manual',
+                        'source_id' => $data['source_id'] ?? null,
+                        'status' => $data['status'] ?? 'draft',
+                        'created_by' => $data['created_by'] ?? auth()->id(),
+                        'notes' => $data['notes'] ?? null,
+                    ]);
+                    break;
+                } catch (\Illuminate\Database\QueryException $e) {
+                    $isDuplicateBatch = str_contains($e->getMessage(), 'journal_batches_batch_number_unique')
+                        || (string) $e->getCode() === '23000' && str_contains($e->getMessage(), 'batch_number');
+
+                    if (! $isDuplicateBatch || $attempt === 5) {
+                        throw $e;
+                    }
+                }
+            }
 
             // Create entries
             foreach ($data['entries'] as $entryData) {
@@ -218,7 +230,8 @@ class AccountingService
     {
         $year = date('Y');
         $latestBatchNumber = JournalBatch::where('batch_number', 'like', "JB-{$year}-%")
-            ->orderByDesc('batch_number')
+            ->orderByRaw('LENGTH(batch_number) DESC, batch_number DESC')
+            ->lockForUpdate()
             ->value('batch_number');
         $sequence = 1;
 
