@@ -1449,7 +1449,9 @@ class InvoiceController extends Controller
         $includeBoarding = $request->boolean('include_boarding', true);
         $includeTransport = $request->boolean('include_transport', true);
         $includeOptional = $request->boolean('include_optional_fees', false);
-        $batchLimit = (int) ($validated['batch_limit'] ?? 40);
+        $batchLimit = (int) ($validated['batch_limit'] ?? 12);
+        $startedAt = microtime(true);
+        $maxSecondsPerRequest = 11.0;
 
         $preview = $this->buildAutoGenerateCohort(
             $school,
@@ -1532,10 +1534,16 @@ class InvoiceController extends Controller
 
         $createdCount = 0;
         $skippedCount = 0;
+        $processedInChunk = 0;
         $totalGeneratedAmount = 0.0;
         $errors = [];
 
         foreach ($chunkRows as $row) {
+            if ($processedInChunk > 0 && (microtime(true) - $startedAt) >= $maxSecondsPerRequest) {
+                break;
+            }
+            $processedInChunk++;
+
             /** @var \App\Models\Student $student */
             $student = $row['student'];
             $enrollment = $row['enrollment'];
@@ -1623,7 +1631,7 @@ class InvoiceController extends Controller
             }
         }
 
-        $remaining = max(0, $totalReadyBefore - count($chunkRows));
+        $remaining = max(0, $totalReadyBefore - $processedInChunk);
 
         if ($request->expectsJson()) {
             return response()->json([
