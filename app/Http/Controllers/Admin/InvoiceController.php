@@ -1537,7 +1537,9 @@ class InvoiceController extends Controller
                     }
 
                     $invoiceNumber = Invoice::generateNextNumber($school->id, $targetYear);
-                    $guardianId = $student->guardian_id ?? $student->guardians()->value('guardians.id');
+                    $guardianId = $student->guardians()
+                        ->orderByDesc('guardian_student.is_primary')
+                        ->value('guardians.id');
 
                     $invoice = Invoice::create([
                         'school_id' => $school->id,
@@ -1669,20 +1671,28 @@ class InvoiceController extends Controller
         if ($cohortMode === 'prior_term_paid') {
             $sourceTermVars = $this->getTermVariations($sourceTerm);
 
-            // Load all non-cancelled source-term invoices + their allocations in 2 queries
+            // Load all non-cancelled source-term invoices + grouped allocations in 2 fast queries
             $sourceInvoices = Invoice::where('school_id', $school->id)
                 ->where('academic_year', $sourceYear)
                 ->whereIn('term', $sourceTermVars)
                 ->where('status', '!=', 'cancelled')
-                ->withSum('allocations as allocated_paid_sum', 'amount')
                 ->get(['id', 'student_id', 'number', 'total_amount', 'balance', 'status']);
+
+            $sourceInvoiceIds = $sourceInvoices->pluck('id')->all();
+            $allocationsByInvoice = empty($sourceInvoiceIds)
+                ? collect()
+                : DB::table('payment_allocations')
+                    ->whereIn('invoice_id', $sourceInvoiceIds)
+                    ->groupBy('invoice_id')
+                    ->selectRaw('invoice_id, COALESCE(SUM(amount), 0) as paid_sum')
+                    ->pluck('paid_sum', 'invoice_id');
 
             $sourceStatsByStudent = [];
             foreach ($sourceInvoices as $inv) {
                 $sid = (int) $inv->student_id;
                 $invTotal = (float) $inv->total_amount;
                 $invBalance = (float) $inv->balance;
-                $allocPaid = (float) ($inv->allocated_paid_sum ?? 0);
+                $allocPaid = (float) ($allocationsByInvoice[$inv->id] ?? 0);
                 $effectivePaid = max($allocPaid, max(0.0, $invTotal - $invBalance));
 
                 if (! isset($sourceStatsByStudent[$sid])) {
@@ -1700,15 +1710,17 @@ class InvoiceController extends Controller
                 $sourceStatsByStudent[$sid]['balance_total'] += $invBalance;
             }
 
-            $students = Student::where('school_id', $school->id)
-                ->where('status', 'active')
-                ->whereIn('id', array_keys($sourceStatsByStudent))
-                ->orderBy('last_name')
-                ->orderBy('first_name')
-                ->get([
-                    'id', 'school_id', 'first_name', 'last_name', 'admission_number',
-                    'grade', 'class_name', 'is_boarding', 'has_transport', 'guardian_id', 'status',
-                ]);
+            $students = empty($sourceStatsByStudent)
+                ? collect()
+                : Student::where('school_id', $school->id)
+                    ->where('status', 'active')
+                    ->whereIn('id', array_keys($sourceStatsByStudent))
+                    ->orderBy('last_name')
+                    ->orderBy('first_name')
+                    ->get([
+                        'id', 'school_id', 'first_name', 'last_name', 'admission_number',
+                        'grade', 'class_name', 'is_boarding', 'has_transport', 'status',
+                    ]);
 
             foreach ($students as $student) {
                 $stats = $sourceStatsByStudent[$student->id];
@@ -1801,15 +1813,17 @@ class InvoiceController extends Controller
             }
         } else {
             // Legacy mode: all active students with active enrollments
-            $students = Student::where('school_id', $school->id)
-                ->where('status', 'active')
-                ->whereIn('id', $activeEnrollmentsByStudent->keys()->all())
-                ->orderBy('last_name')
-                ->orderBy('first_name')
-                ->get([
-                    'id', 'school_id', 'first_name', 'last_name', 'admission_number',
-                    'grade', 'class_name', 'is_boarding', 'has_transport', 'guardian_id', 'status',
-                ]);
+            $students = $activeEnrollmentsByStudent->isEmpty()
+                ? collect()
+                : Student::where('school_id', $school->id)
+                    ->where('status', 'active')
+                    ->whereIn('id', $activeEnrollmentsByStudent->keys()->all())
+                    ->orderBy('last_name')
+                    ->orderBy('first_name')
+                    ->get([
+                        'id', 'school_id', 'first_name', 'last_name', 'admission_number',
+                        'grade', 'class_name', 'is_boarding', 'has_transport', 'status',
+                    ]);
 
             foreach ($students as $student) {
                 $enrollment = $activeEnrollmentsByStudent->get($student->id);
