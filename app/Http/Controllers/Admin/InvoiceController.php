@@ -667,6 +667,10 @@ class InvoiceController extends Controller
         $sort = array_key_exists((string) $request->input('sort', 'newest'), $sortOptions)
             ? (string) $request->input('sort', 'newest')
             : 'newest';
+        $perPageOptions = [20, 50, 100];
+        $perPage = in_array((int) $request->input('per_page', 20), $perPageOptions, true)
+            ? (int) $request->input('per_page', 20)
+            : 20;
 
         $filteredBase = $this->buildFilteredInvoiceQuery($request, $school);
 
@@ -689,8 +693,8 @@ class InvoiceController extends Controller
         };
 
         $invoices = $query
-            ->paginate(20)
-            ->appends($request->only(['search', 'status', 'academic_year', 'term', 'min_amount', 'max_amount', 'sort']));
+            ->paginate($perPage)
+            ->appends($request->only(['search', 'status', 'academic_year', 'term', 'min_amount', 'max_amount', 'sort', 'per_page']));
 
         $filterOptions = \Illuminate\Support\Facades\Cache::remember(
             "invoices_filter_options_{$school->id}",
@@ -725,6 +729,8 @@ class InvoiceController extends Controller
             'maxAmount' => $maxAmount,
             'sort' => $sort,
             'sortOptions' => $sortOptions,
+            'perPage' => $perPage,
+            'perPageOptions' => $perPageOptions,
             'deletableMatchingCount' => $deletableMatchingCount,
         ]);
     }

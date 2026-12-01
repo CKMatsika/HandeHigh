@@ -93,7 +93,7 @@
                 </select>
             </div>
         </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 mt-3">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 mt-3">
             <div>
                 <label class="block text-[11px] font-medium mb-1 text-slate-300" for="invoice-min-amount">Min invoice amount ($)</label>
                 <input id="invoice-min-amount" type="number" step="0.01" min="0" name="min_amount"
@@ -113,6 +113,14 @@
                 <select id="invoice-sort" name="sort" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs">
                     @foreach($sortOptions as $sortKey => $sortLabel)
                         <option value="{{ $sortKey }}" @selected($sort === $sortKey)>{{ $sortLabel }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label class="block text-[11px] font-medium mb-1 text-slate-300" for="invoice-per-page">Rows per page</label>
+                <select id="invoice-per-page" name="per_page" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs">
+                    @foreach($perPageOptions as $pp)
+                        <option value="{{ $pp }}" @selected((int) $perPage === (int) $pp)>{{ $pp }} per page</option>
                     @endforeach
                 </select>
             </div>
