@@ -296,18 +296,23 @@
                 <input type="hidden" name="target_term" value="{{ $targetTerm }}">
                 <input type="hidden" name="source_academic_year" value="{{ $sourceYear }}">
                 <input type="hidden" name="source_term" value="{{ $sourceTerm }}">
-                <input type="hidden" name="generation_date" value="{{ $generationDate }}">
-                <input type="hidden" name="due_date" value="{{ $dueDate }}">
+                <input type="hidden" id="post_generation_date" name="generation_date" value="{{ $generationDate }}">
+                <input type="hidden" id="post_due_date" name="due_date" value="{{ $dueDate }}">
                 <input type="hidden" name="include_boarding" value="{{ $includeBoarding ? '1' : '0' }}">
                 <input type="hidden" name="include_transport" value="{{ $includeTransport ? '1' : '0' }}">
                 <input type="hidden" name="include_optional_fees" value="{{ $includeOptional ? '1' : '0' }}">
                 <input type="hidden" name="batch_limit" value="25">
 
-                <button id="auto-generate-submit-btn" type="submit"
-                        {{ $summary['ready_count'] === 0 ? 'disabled' : '' }}
-                        class="rounded-full px-6 py-2 text-xs font-semibold transition {{ $summary['ready_count'] > 0 ? 'bg-emerald-500 text-white hover:bg-emerald-400' : 'bg-slate-800 text-slate-500 cursor-not-allowed' }}">
-                    Generate {{ number_format($summary['ready_count']) }} {{ $targetTerm }} Invoice(s) Now
-                </button>
+                <div class="flex flex-wrap items-center gap-3">
+                    <span id="post-dates-badge" class="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-3 py-1 text-[11px] font-medium text-sky-200">
+                        Issue: {{ $generationDate }} · Due: {{ $dueDate ?: 'None' }}
+                    </span>
+                    <button id="auto-generate-submit-btn" type="submit"
+                            {{ $summary['ready_count'] === 0 ? 'disabled' : '' }}
+                            class="rounded-full px-6 py-2 text-xs font-semibold transition {{ $summary['ready_count'] > 0 ? 'bg-emerald-500 text-white hover:bg-emerald-400' : 'bg-slate-800 text-slate-500 cursor-not-allowed' }}">
+                        Generate {{ number_format($summary['ready_count']) }} {{ $targetTerm }} Invoice(s) Now
+                    </button>
+                </div>
             </form>
         </div>
 
@@ -505,7 +510,46 @@
                 });
             }
 
-            // Chunked AJAX batch runner (40 invoices per request) to prevent 504 timeouts
+            // Keep POST hidden dates strictly synced with whichever visible date pickers are active
+            const postGenDateEl = document.getElementById('post_generation_date');
+            const postDueDateEl = document.getElementById('post_due_date');
+            const postDatesBadge = document.getElementById('post-dates-badge');
+            const genDatePrimary = document.getElementById('generation_date');
+            const dueDatePrimary = document.getElementById('due_date');
+            const genDateLegacy = document.getElementById('generation_date_legacy');
+            const dueDateLegacy = document.getElementById('due_date_legacy');
+
+            function syncSelectedDatesToPostForm() {
+                const isPrior = modeEl && modeEl.value === 'prior_term_paid';
+                const activeGen = isPrior ? genDatePrimary : genDateLegacy;
+                const activeDue = isPrior ? dueDatePrimary : dueDateLegacy;
+                const genVal = activeGen && activeGen.value ? activeGen.value : (postGenDateEl ? postGenDateEl.value : '');
+                const dueVal = activeDue ? activeDue.value : (postDueDateEl ? postDueDateEl.value : '');
+
+                if (postGenDateEl && genVal) postGenDateEl.value = genVal;
+                if (postDueDateEl) postDueDateEl.value = dueVal;
+                if (genDatePrimary && genVal && genDatePrimary.value !== genVal) genDatePrimary.value = genVal;
+                if (genDateLegacy && genVal && genDateLegacy.value !== genVal) genDateLegacy.value = genVal;
+                if (dueDatePrimary && dueDatePrimary.value !== dueVal) dueDatePrimary.value = dueVal;
+                if (dueDateLegacy && dueDateLegacy.value !== dueVal) dueDateLegacy.value = dueVal;
+
+                if (postDatesBadge) {
+                    postDatesBadge.textContent = 'Issue: ' + (genVal || 'Not set') + ' · Due: ' + (dueVal || 'None');
+                }
+            }
+
+            [genDatePrimary, dueDatePrimary, genDateLegacy, dueDateLegacy].forEach(function (el) {
+                if (el) {
+                    el.addEventListener('change', syncSelectedDatesToPostForm);
+                    el.addEventListener('input', syncSelectedDatesToPostForm);
+                }
+            });
+            if (modeEl) {
+                modeEl.addEventListener('change', syncSelectedDatesToPostForm);
+            }
+            syncSelectedDatesToPostForm();
+
+            // Chunked AJAX batch runner (25 invoices per request) to prevent 504 timeouts
             const postForm = document.getElementById('auto-generate-post-form');
             const submitBtn = document.getElementById('auto-generate-submit-btn');
             const progressBox = document.getElementById('auto-generate-progress');
@@ -530,10 +574,26 @@
                         return;
                     }
 
+                    syncSelectedDatesToPostForm();
+                    const chosenIssueDate = postGenDateEl ? postGenDateEl.value : '';
+                    const chosenDueDate = postDueDateEl ? postDueDateEl.value : '';
+
+                    if (!chosenIssueDate) {
+                        window.alert('Please select an Invoice Issue Date before generating invoices.');
+                        return;
+                    }
+                    if (chosenDueDate && chosenDueDate < chosenIssueDate) {
+                        window.alert('Invoice Due Date (' + chosenDueDate + ') cannot be earlier than Invoice Issue Date (' + chosenIssueDate + ').');
+                        return;
+                    }
+
                     const isResume = pendingIds.length < totalToGenerate;
                     const ok = window.confirm(
                         (isResume ? 'Resume generating the remaining ' + pendingIds.length.toLocaleString() : 'Generate ' + totalToGenerate.toLocaleString()) +
-                        ' invoice(s) for ' + targetLabel + (isResume ? '' : ' totaling $' + estimatedTotalFmt) + '?\n\nInvoices will be processed in fast batches of ' + chunkSize + ' students.'
+                        ' invoice(s) for ' + targetLabel + (isResume ? '' : ' totaling $' + estimatedTotalFmt) +
+                        '?\n\nInvoice Issue Date: ' + chosenIssueDate +
+                        '\nInvoice Due Date: ' + (chosenDueDate || 'None') +
+                        '\n\nAll invoices and General Ledger journal entries will be posted using this exact Issue Date.'
                     );
                     if (!ok) {
                         return;
