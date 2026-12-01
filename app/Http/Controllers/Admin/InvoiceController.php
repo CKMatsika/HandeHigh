@@ -444,9 +444,9 @@ class InvoiceController extends Controller
                 $this->accountingService->removePostedJournalBatch($batch);
             }
 
-            // 2. Delete InvoiceItems & LedgerEntries in bulk
-            InvoiceItem::where('school_id', $school->id)->whereIn('invoice_id', $invoiceIds)->delete();
-            LedgerEntry::where('school_id', $school->id)->whereIn('invoice_id', $invoiceIds)->delete();
+            // 2. Delete InvoiceItems & LedgerEntries in bulk ($invoiceIds are already strictly scoped to $school->id)
+            InvoiceItem::whereIn('invoice_id', $invoiceIds)->delete();
+            LedgerEntry::whereIn('invoice_id', $invoiceIds)->delete();
 
             // 3. Collect audit metadata and delete invoices
             foreach ($invoicesToDelete as $inv) {
