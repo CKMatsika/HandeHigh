@@ -84,6 +84,10 @@ class InvoiceFeeSelectionService
             return false;
         }
 
+        if ($this->isDayOnlyFee($fee) && $isBoarder) {
+            return false;
+        }
+
         if ($this->isTransportFee($fee) && (! $hasTransport || ! $includeTransport)) {
             return false;
         }
@@ -131,8 +135,26 @@ class InvoiceFeeSelectionService
     {
         return $fee->vote_code === 'BOARDING_FEES'
             || str_contains(strtolower((string) $fee->category), 'boarding')
-            || $fee->service_type === 'boarding'
+            || strtolower((string) $fee->service_type) === 'boarding'
             || str_contains(strtolower((string) $fee->label), 'boarding');
+    }
+
+    private function isDayOnlyFee(FeeStructure $fee): bool
+    {
+        if (strtolower((string) $fee->residency_type) === 'day'
+            || strtolower((string) $fee->service_type) === 'day') {
+            return true;
+        }
+
+        $label = strtolower((string) $fee->label);
+        $category = strtolower((string) $fee->category);
+
+        // Treat fees explicitly labeled for Day scholars (e.g. "Tuition - Day", "Day Tuition", "Day Fees") as Day-only
+        if (preg_match('/\bday\b/', $label) && ! str_contains($label, 'boarding')) {
+            return true;
+        }
+
+        return preg_match('/\bday\b/', $category) === 1;
     }
 
     private function isTransportFee(FeeStructure $fee): bool
