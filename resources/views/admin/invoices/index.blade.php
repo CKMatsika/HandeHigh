@@ -93,6 +93,30 @@
                 </select>
             </div>
         </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 mt-3">
+            <div>
+                <label class="block text-[11px] font-medium mb-1 text-slate-300" for="invoice-min-amount">Min invoice amount ($)</label>
+                <input id="invoice-min-amount" type="number" step="0.01" min="0" name="min_amount"
+                    value="{{ $minAmount !== null ? $minAmount : '' }}"
+                    placeholder="e.g. 605"
+                    class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500">
+            </div>
+            <div>
+                <label class="block text-[11px] font-medium mb-1 text-slate-300" for="invoice-max-amount">Max invoice amount ($)</label>
+                <input id="invoice-max-amount" type="number" step="0.01" min="0" name="max_amount"
+                    value="{{ $maxAmount !== null ? $maxAmount : '' }}"
+                    placeholder="e.g. 605"
+                    class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500">
+            </div>
+            <div>
+                <label class="block text-[11px] font-medium mb-1 text-slate-300" for="invoice-sort">Sort by</label>
+                <select id="invoice-sort" name="sort" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs">
+                    @foreach($sortOptions as $sortKey => $sortLabel)
+                        <option value="{{ $sortKey }}" @selected($sort === $sortKey)>{{ $sortLabel }}</option>
+                    @endforeach
+                </select>
+            </div>
+        </div>
         <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
             <p class="text-[11px] text-slate-400">{{ number_format($invoices->total()) }} invoice{{ $invoices->total() === 1 ? '' : 's' }} found</p>
             <div class="flex gap-2">

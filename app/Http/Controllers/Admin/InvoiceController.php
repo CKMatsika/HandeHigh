@@ -413,10 +413,25 @@ class InvoiceController extends Controller
         }
 
         $statusOptions = ['unpaid', 'partial', 'paid', 'cancelled'];
+        $sortOptions = [
+            'newest' => 'Newest first',
+            'amount_desc' => 'Highest amount first',
+            'amount_asc' => 'Lowest amount first',
+            'balance_desc' => 'Highest balance first',
+        ];
         $search = trim((string) $request->input('search', ''));
         $status = $request->input('status');
         $academicYear = trim((string) $request->input('academic_year', ''));
         $term = trim((string) $request->input('term', ''));
+        $minAmount = $request->filled('min_amount') && is_numeric($request->input('min_amount'))
+            ? (float) $request->input('min_amount')
+            : null;
+        $maxAmount = $request->filled('max_amount') && is_numeric($request->input('max_amount'))
+            ? (float) $request->input('max_amount')
+            : null;
+        $sort = array_key_exists((string) $request->input('sort', 'newest'), $sortOptions)
+            ? (string) $request->input('sort', 'newest')
+            : 'newest';
 
         $query = Invoice::with([
                 'student:id,school_id,first_name,last_name,grade,class_name,admission_number',
@@ -477,11 +492,24 @@ class InvoiceController extends Controller
             $query->where('term', $term);
         }
 
+        if ($minAmount !== null) {
+            $query->where('total_amount', '>=', $minAmount);
+        }
+
+        if ($maxAmount !== null) {
+            $query->where('total_amount', '<=', $maxAmount);
+        }
+
+        match ($sort) {
+            'amount_desc' => $query->orderByDesc('total_amount')->orderByDesc('id'),
+            'amount_asc' => $query->orderBy('total_amount')->orderByDesc('id'),
+            'balance_desc' => $query->orderByDesc('balance')->orderByDesc('id'),
+            default => $query->orderByDesc('issued_at')->orderByDesc('created_at'),
+        };
+
         $invoices = $query
-            ->orderByDesc('issued_at')
-            ->orderByDesc('created_at')
             ->paginate(20)
-            ->appends($request->only(['search', 'status', 'academic_year', 'term']));
+            ->appends($request->only(['search', 'status', 'academic_year', 'term', 'min_amount', 'max_amount', 'sort']));
 
         $filterOptions = \Illuminate\Support\Facades\Cache::remember(
             "invoices_filter_options_{$school->id}",
@@ -512,6 +540,10 @@ class InvoiceController extends Controller
             'academicYearOptions' => $academicYearOptions,
             'term' => $term,
             'termOptions' => $termOptions,
+            'minAmount' => $minAmount,
+            'maxAmount' => $maxAmount,
+            'sort' => $sort,
+            'sortOptions' => $sortOptions,
         ]);
     }
 
