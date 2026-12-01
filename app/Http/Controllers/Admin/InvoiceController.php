@@ -2202,7 +2202,21 @@ class InvoiceController extends Controller
         ]);
     }
 
-    public function edit(Invoice $invoice)
+    private function sanitizeReturnTo(?string $returnTo): ?string
+    {
+        if (! is_string($returnTo)) {
+            return null;
+        }
+
+        $returnTo = trim($returnTo);
+        if ($returnTo === '' || ! str_starts_with($returnTo, '/admin/') || str_starts_with($returnTo, '//')) {
+            return null;
+        }
+
+        return $returnTo;
+    }
+
+    public function edit(Request $request, Invoice $invoice)
     {
         $user = Auth::user();
         $school = $this->resolveSchool($user, $invoice);
@@ -2257,6 +2271,7 @@ class InvoiceController extends Controller
             'feeStructures' => $feeStructures,
             'standardVotes' => HandeFeeVotesService::getStandardVotes(),
             'convertSchedule' => $convertSchedule,
+            'returnTo' => $this->sanitizeReturnTo($request->input('return_to')),
             'invoiceItems' => $invoice->items->map(fn (InvoiceItem $item) => [
                 'id' => $item->id,
                 'fee_structure_id' => $item->fee_structure_id,
@@ -2501,6 +2516,12 @@ class InvoiceController extends Controller
                 'user_agent' => request()->userAgent(),
             ]);
         });
+
+        $returnTo = $this->sanitizeReturnTo($request->input('return_to'));
+        if ($returnTo) {
+            return redirect($returnTo)
+                ->with('status', "Invoice {$invoice->number} updated successfully.");
+        }
 
         return redirect()
             ->route('admin.invoices.show', $invoice)

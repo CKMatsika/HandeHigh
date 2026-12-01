@@ -191,7 +191,7 @@
                                         View
                                     </a>
                                     @if($invoice->status !== 'cancelled')
-                                        <a href="{{ route('admin.invoices.edit', $invoice) }}" class="rounded-full bg-indigo-500 px-3 py-1 text-[11px] font-medium text-white hover:bg-indigo-600 transition">
+                                        <a href="{{ route('admin.invoices.edit', ['invoice' => $invoice, 'return_to' => request()->getRequestUri()]) }}" class="rounded-full bg-indigo-500 px-3 py-1 text-[11px] font-medium text-white hover:bg-indigo-600 transition">
                                             Edit
                                         </a>
                                     @endif

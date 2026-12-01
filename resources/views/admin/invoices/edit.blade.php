@@ -7,7 +7,9 @@
             <p class="text-xs text-slate-400 mt-1">Adjust invoice items. Add, remove, or modify items. Total cannot be reduced below what has already been paid.</p>
         </div>
         <div class="flex flex-wrap gap-2">
-            <a href="{{ route('admin.invoices.show', $invoice) }}" class="inline-flex items-center rounded-full border border-slate-700 bg-slate-900/80 px-4 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition">Back</a>
+            <a href="{{ !empty($returnTo) ? $returnTo : route('admin.invoices.show', $invoice) }}" class="inline-flex items-center rounded-full border border-slate-700 bg-slate-900/80 px-4 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition">
+                {{ !empty($returnTo) ? '← Back to Filtered List' : 'Back' }}
+            </a>
         </div>
     </div>
 
@@ -43,6 +45,9 @@
 
         <form method="POST" action="{{ route('admin.invoices.update', $invoice) }}" class="space-y-4 text-xs text-slate-100">
             @csrf
+            @if(!empty($returnTo))
+                <input type="hidden" name="return_to" value="{{ old('return_to', $returnTo) }}">
+            @endif
             @method('PUT')
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
