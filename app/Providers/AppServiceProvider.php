@@ -40,6 +40,8 @@ use App\Models\Vendor;
 use App\Policies\SchoolPolicy;
 use App\Policies\TenantRecordPolicy;
 use App\Support\Tenancy\TenantContext;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
@@ -56,6 +58,9 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        DB::prohibitDestructiveCommands($this->app->isProduction());
+        Model::automaticallyEagerLoadRelationships();
+
         \App\Models\Invoice::observe(\App\Observers\InvoiceObserver::class);
 
         $bindings = [
