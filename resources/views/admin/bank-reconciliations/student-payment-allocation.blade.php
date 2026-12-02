@@ -655,7 +655,7 @@
     });
 })();
 
-(() => {
+document.addEventListener('DOMContentLoaded', () => {
     const modal = document.getElementById('editStudentNameModal');
     if (!modal) return;
 
@@ -700,6 +700,7 @@
     document.querySelectorAll('.student-select').forEach(sel => {
         new MutationObserver(syncEditButtons).observe(sel, { childList: true });
     });
+    syncEditButtons();
 
     const closeModal = () => {
         modal.classList.add('hidden');
@@ -823,7 +824,7 @@
             btnSave.textContent = 'Save to Student Management';
         }
     });
-})();
+});
 </script>
 
 <div id="editStudentNameModal"
