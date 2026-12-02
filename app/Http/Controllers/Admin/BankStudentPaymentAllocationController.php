@@ -138,9 +138,105 @@ class BankStudentPaymentAllocationController extends Controller
         return response()->json($students->map(fn (Student $student) => [
             'id' => $student->id,
             'label' => trim($student->first_name . ' ' . $student->other_names . ' ' . $student->last_name),
+            'first_name' => $student->first_name,
+            'other_names' => $student->other_names,
+            'last_name' => $student->last_name,
             'admission_number' => $student->admission_number,
             'registration_number' => $student->registration_number,
         ]))->header('Cache-Control', 'private, no-store, max-age=0');
+    }
+
+    public function studentDetail(Request $request, Student $student)
+    {
+        $this->authorizeReview($request);
+        $school = $this->school();
+        abort_unless((int) $student->school_id === (int) $school->id, 403);
+
+        return response()->json([
+            'id' => $student->id,
+            'first_name' => (string) $student->first_name,
+            'other_names' => (string) ($student->other_names ?? ''),
+            'last_name' => (string) $student->last_name,
+            'admission_number' => $student->admission_number,
+            'registration_number' => $student->registration_number,
+            'label' => trim(implode(' ', array_filter([$student->first_name, $student->other_names, $student->last_name]))),
+        ])->header('Cache-Control', 'private, no-store, max-age=0');
+    }
+
+    public function updateStudentName(Request $request, Student $student)
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->can('students.edit') || $user->can('payments.create') || $user->can('bank-reconciliations.edit')),
+            403
+        );
+
+        $school = $this->school();
+        abort_unless((int) $student->school_id === (int) $school->id, 403);
+
+        $validated = $request->validate([
+            'first_name' => ['required', 'string', 'max:255'],
+            'other_names' => ['nullable', 'string', 'max:255'],
+            'last_name' => ['required', 'string', 'max:255'],
+        ]);
+
+        $firstName = trim($validated['first_name']);
+        $otherNames = isset($validated['other_names']) && trim((string) $validated['other_names']) !== ''
+            ? trim((string) $validated['other_names'])
+            : null;
+        $lastName = trim($validated['last_name']);
+
+        $oldValues = [
+            'first_name' => $student->first_name,
+            'other_names' => $student->other_names,
+            'last_name' => $student->last_name,
+        ];
+
+        DB::transaction(function () use ($student, $firstName, $otherNames, $lastName, $oldValues, $school, $user, $request) {
+            $student->update([
+                'first_name' => $firstName,
+                'other_names' => $otherNames,
+                'last_name' => $lastName,
+            ]);
+
+            $fullName = trim(implode(' ', array_filter([$firstName, $otherNames, $lastName])));
+
+            if (method_exists($student, 'user') && $student->user) {
+                $student->user->update(['name' => $fullName]);
+            }
+
+            \App\Models\AuditLog::create([
+                'school_id' => $school->id,
+                'user_id' => $user->id,
+                'action' => 'student_name_corrected_from_bank_allocation',
+                'model_type' => Student::class,
+                'model_id' => $student->id,
+                'module' => 'students',
+                'old_values' => $oldValues,
+                'new_values' => [
+                    'first_name' => $firstName,
+                    'other_names' => $otherNames,
+                    'last_name' => $lastName,
+                ],
+                'description' => "Student name updated to {$fullName} during Bank Student Payment Allocation review.",
+                'ip_address' => $request->ip(),
+                'user_agent' => substr((string) $request->userAgent(), 0, 255),
+            ]);
+        });
+
+        $student->refresh();
+        $label = trim(implode(' ', array_filter([$student->first_name, $student->other_names, $student->last_name])));
+        $number = $student->admission_number ?: $student->registration_number ?: $student->id;
+
+        return response()->json([
+            'ok' => true,
+            'id' => $student->id,
+            'first_name' => (string) $student->first_name,
+            'other_names' => (string) ($student->other_names ?? ''),
+            'last_name' => (string) $student->last_name,
+            'label' => $label,
+            'option_label' => "{$label} · #{$number}",
+        ])->header('Cache-Control', 'private, no-store, max-age=0');
     }
 
     public function invoicePicker(Request $request, int $transaction)

@@ -469,6 +469,10 @@ Route::middleware(['auth'])->group(function () {
                 ->name('bank-reconciliations.student-payment-allocation.restore')->middleware('permission:payments.create|bank-reconciliations.edit');
             Route::get('bank-reconciliations/student-payment-allocation/students', [BankStudentPaymentAllocationController::class, 'searchStudents'])
                 ->name('bank-reconciliations.student-payment-allocation.students')->middleware('permission:bank-reconciliations.view|payments.view');
+            Route::get('bank-reconciliations/student-payment-allocation/students/{student}', [BankStudentPaymentAllocationController::class, 'studentDetail'])
+                ->name('bank-reconciliations.student-payment-allocation.student-detail')->middleware('permission:bank-reconciliations.view|payments.view');
+            Route::patch('bank-reconciliations/student-payment-allocation/students/{student}/name', [BankStudentPaymentAllocationController::class, 'updateStudentName'])
+                ->name('bank-reconciliations.student-payment-allocation.student-update-name')->middleware('permission:students.edit|payments.create|bank-reconciliations.edit');
             Route::get('bank-reconciliations/student-payment-allocation/{transaction}/choose-invoice', [BankStudentPaymentAllocationController::class, 'invoicePicker'])
                 ->name('bank-reconciliations.student-payment-allocation.invoice-picker')->middleware('permission:bank-reconciliations.view|payments.view');
             Route::post('bank-reconciliations/student-payment-allocation/post', [BankStudentPaymentAllocationController::class, 'postSelected'])

@@ -233,6 +233,15 @@
                                     <input type="search" class="student-search min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" placeholder="Search name or student number">
                                     <button type="button" class="student-search-button rounded-lg border border-slate-700 px-3 text-xs text-slate-200 hover:bg-slate-800" data-url="{{ route('admin.bank-reconciliations.student-payment-allocation.students') }}">Search</button>
                                 </div>
+                                <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+                                    <button type="button"
+                                        class="edit-student-name-btn inline-flex items-center gap-1 rounded-lg border border-sky-700/80 bg-sky-950/40 px-2.5 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-900/50 disabled:cursor-not-allowed disabled:opacity-40"
+                                        data-bank-name="{{ $source['student_name'] ?? '' }}"
+                                        @disabled(!$student)>
+                                        ✎ Edit selected student name
+                                    </button>
+                                    <span class="student-name-saved-badge hidden text-xs font-medium text-emerald-300">Name updated in Student Management</span>
+                                </div>
                                 <p class="student-search-results mt-1 text-xs text-slate-400" aria-live="polite"></p>
                             </div>
                             <div>
@@ -645,5 +654,221 @@
         await postItemsChunked(items, 'mistral_ai', 'Mistral AI Posting');
     });
 })();
+
+(() => {
+    const modal = document.getElementById('editStudentNameModal');
+    if (!modal) return;
+
+    const detailUrlTemplate = modal.dataset.detailUrl;
+    const updateUrlTemplate = modal.dataset.updateUrl;
+    const csrf = modal.dataset.csrf;
+
+    const elBankName = document.getElementById('edit-name-bank-display');
+    const elFirst = document.getElementById('edit-name-first');
+    const elOther = document.getElementById('edit-name-other');
+    const elLast = document.getElementById('edit-name-last');
+    const elError = document.getElementById('edit-name-error');
+    const btnUseBank = document.getElementById('btn-use-bank-name');
+    const btnCancel = document.getElementById('btn-edit-name-cancel');
+    const btnClose = document.getElementById('btn-edit-name-close');
+    const formEdit = document.getElementById('editStudentNameForm');
+    const btnSave = document.getElementById('btn-edit-name-save');
+
+    let activeStudentId = null;
+    let activeCard = null;
+    let activeBankName = '';
+
+    const toTitleCase = (str) => str.toLowerCase().replace(/(^|[\s\-'])(\p{L})/gu, (m, p1, p2) => p1 + p2.toUpperCase());
+
+    const syncEditButtons = () => {
+        document.querySelectorAll('[data-line]').forEach(card => {
+            const sel = card.querySelector('.student-select');
+            const btn = card.querySelector('.edit-student-name-btn');
+            if (sel && btn) {
+                btn.disabled = !sel.value;
+            }
+        });
+    };
+
+    document.addEventListener('change', (e) => {
+        if (e.target.matches('.student-select')) {
+            syncEditButtons();
+        }
+    });
+
+    // Also observe option additions from the student search button
+    document.querySelectorAll('.student-select').forEach(sel => {
+        new MutationObserver(syncEditButtons).observe(sel, { childList: true });
+    });
+
+    const closeModal = () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        elError.classList.add('hidden');
+        elError.textContent = '';
+        activeStudentId = null;
+        activeCard = null;
+    };
+
+    const openModal = async (card, studentId, bankName) => {
+        activeStudentId = studentId;
+        activeCard = card;
+        activeBankName = (bankName || '').trim();
+        elBankName.textContent = activeBankName || '—';
+        btnUseBank.classList.toggle('hidden', !activeBankName);
+        elFirst.value = '';
+        elOther.value = '';
+        elLast.value = '';
+        elError.classList.add('hidden');
+        btnSave.disabled = true;
+        btnSave.textContent = 'Loading…';
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+
+        try {
+            const url = detailUrlTemplate.replace('__STUDENT__', encodeURIComponent(studentId));
+            const resp = await fetch(url, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+            if (!resp.ok) throw new Error(`Could not load student details (HTTP ${resp.status})`);
+            const data = await resp.json();
+            elFirst.value = data.first_name || '';
+            elOther.value = data.other_names || '';
+            elLast.value = data.last_name || '';
+            btnSave.disabled = false;
+            btnSave.textContent = 'Save to Student Management';
+            elFirst.focus();
+        } catch (err) {
+            elError.textContent = err.message || 'Failed to load student details.';
+            elError.classList.remove('hidden');
+            btnSave.textContent = 'Save to Student Management';
+        }
+    };
+
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.edit-student-name-btn');
+        if (!btn) return;
+        const card = btn.closest('[data-line]');
+        const sel = card?.querySelector('.student-select');
+        if (!sel || !sel.value) return;
+        openModal(card, sel.value, btn.dataset.bankName || '');
+    });
+
+    btnUseBank.addEventListener('click', () => {
+        const parts = activeBankName.split(/\s+/).filter(Boolean);
+        if (!parts.length) return;
+        if (parts.length === 1) {
+            elFirst.value = toTitleCase(parts[0]);
+            elOther.value = '';
+        } else if (parts.length === 2) {
+            elFirst.value = toTitleCase(parts[0]);
+            elOther.value = '';
+            elLast.value = toTitleCase(parts[1]);
+        } else {
+            elFirst.value = toTitleCase(parts[0]);
+            elOther.value = toTitleCase(parts.slice(1, -1).join(' '));
+            elLast.value = toTitleCase(parts[parts.length - 1]);
+        }
+    });
+
+    btnCancel.addEventListener('click', closeModal);
+    btnClose.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    formEdit.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!activeStudentId) return;
+        elError.classList.add('hidden');
+        btnSave.disabled = true;
+        btnSave.textContent = 'Saving…';
+
+        try {
+            const url = updateUrlTemplate.replace('__STUDENT__', encodeURIComponent(activeStudentId));
+            const resp = await fetch(url, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrf,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({
+                    first_name: elFirst.value.trim(),
+                    other_names: elOther.value.trim(),
+                    last_name: elLast.value.trim(),
+                }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+                const msg = data.message || (data.errors ? Object.values(data.errors).flat()[0] : 'Failed to update student name.');
+                throw new Error(msg);
+            }
+
+            // Update every dropdown option on the page matching this student ID
+            document.querySelectorAll(`.student-select option[value="${activeStudentId}"]`).forEach(opt => {
+                opt.textContent = data.option_label;
+            });
+
+            if (activeCard) {
+                const badge = activeCard.querySelector('.student-name-saved-badge');
+                if (badge) {
+                    badge.classList.remove('hidden');
+                    setTimeout(() => badge.classList.add('hidden'), 5000);
+                }
+            }
+            closeModal();
+        } catch (err) {
+            elError.textContent = err.message || 'Could not save student name.';
+            elError.classList.remove('hidden');
+        } finally {
+            btnSave.disabled = false;
+            btnSave.textContent = 'Save to Student Management';
+        }
+    });
+})();
 </script>
+
+<div id="editStudentNameModal"
+    class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+    data-detail-url="{{ route('admin.bank-reconciliations.student-payment-allocation.student-detail', ['student' => '__STUDENT__']) }}"
+    data-update-url="{{ route('admin.bank-reconciliations.student-payment-allocation.student-update-name', ['student' => '__STUDENT__']) }}"
+    data-csrf="{{ csrf_token() }}">
+    <div class="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <div class="flex items-start justify-between gap-3">
+            <div>
+                <h3 class="text-base font-semibold text-white">Edit Student Name</h3>
+                <p class="mt-0.5 text-xs text-slate-400">Updates Student Management, invoices, receipts, and future bank matching.</p>
+            </div>
+            <button type="button" id="btn-edit-name-close" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close">✕</button>
+        </div>
+
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+            <div class="text-xs">
+                <span class="text-slate-400">Bank statement name:</span>
+                <span id="edit-name-bank-display" class="ml-1 font-semibold text-amber-200">—</span>
+            </div>
+            <button type="button" id="btn-use-bank-name" class="rounded border border-sky-700 bg-sky-950/60 px-2 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-900/60">Use bank name</button>
+        </div>
+
+        <form id="editStudentNameForm" class="mt-4 space-y-3">
+            <div>
+                <label for="edit-name-first" class="block text-xs font-medium text-slate-300">First Name <span class="text-rose-400">*</span></label>
+                <input type="text" id="edit-name-first" required maxlength="255" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none">
+            </div>
+            <div>
+                <label for="edit-name-other" class="block text-xs font-medium text-slate-300">Other / Middle Names</label>
+                <input type="text" id="edit-name-other" maxlength="255" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none">
+            </div>
+            <div>
+                <label for="edit-name-last" class="block text-xs font-medium text-slate-300">Last Name (Surname) <span class="text-rose-400">*</span></label>
+                <input type="text" id="edit-name-last" required maxlength="255" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none">
+            </div>
+
+            <p id="edit-name-error" class="hidden rounded-lg border border-rose-700 bg-rose-950/50 px-3 py-2 text-xs text-rose-200"></p>
+
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button type="button" id="btn-edit-name-cancel" class="rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800">Cancel</button>
+                <button type="submit" id="btn-edit-name-save" class="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50">Save to Student Management</button>
+            </div>
+        </form>
+    </div>
+</div>
 @endsection
