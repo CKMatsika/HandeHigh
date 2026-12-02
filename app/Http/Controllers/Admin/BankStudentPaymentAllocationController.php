@@ -8,6 +8,7 @@ use App\Models\BankTransaction;
 use App\Models\Invoice;
 use App\Models\Student;
 use App\Services\Finance\AccountingPeriodService;
+use App\Services\Finance\BankStudentPaymentAIMatcherService;
 use App\Services\Finance\BankStudentPaymentAllocationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +18,10 @@ use Illuminate\Validation\ValidationException;
 
 class BankStudentPaymentAllocationController extends Controller
 {
-    public function __construct(private BankStudentPaymentAllocationService $allocationService) {}
+    public function __construct(
+        private BankStudentPaymentAllocationService $allocationService,
+        private BankStudentPaymentAIMatcherService $aiMatcherService
+    ) {}
 
     public function index(Request $request)
     {
@@ -293,6 +297,107 @@ class BankStudentPaymentAllocationController extends Controller
 
         return redirect()->route($returnRoute, ['account_id' => $validated['account_id'], 'page' => $validated['return_page'] ?? 1])
             ->with('allocation_posted', $posted)->with('allocation_errors', $errors);
+    }
+
+    public function scanExact(Request $request)
+    {
+        $this->authorizeReview($request);
+        $validated = $request->validate([
+            'account_id' => ['required', 'integer'],
+        ]);
+        $school = $this->school();
+        Account::query()->where('school_id', $school->id)->findOrFail($validated['account_id']);
+
+        $result = $this->allocationService->scanExactMatches($school->id, (int) $validated['account_id']);
+        $result['mistral_configured'] = $this->aiMatcherService->isAvailable();
+
+        return response()->json($result)->header('Cache-Control', 'private, no-store, max-age=0');
+    }
+
+    public function aiMatchChunk(Request $request)
+    {
+        $this->authorizeReview($request);
+        $validated = $request->validate([
+            'account_id' => ['required', 'integer'],
+            'transaction_ids' => ['required', 'array', 'min:1', 'max:20'],
+            'transaction_ids.*' => ['required', 'integer', 'distinct'],
+        ]);
+        $school = $this->school();
+        Account::query()->where('school_id', $school->id)->findOrFail($validated['account_id']);
+
+        $result = $this->aiMatcherService->matchBatch(
+            $school->id,
+            (int) $validated['account_id'],
+            $validated['transaction_ids']
+        );
+
+        return response()->json($result, $result['ok'] ? 200 : 422)
+            ->header('Cache-Control', 'private, no-store, max-age=0');
+    }
+
+    public function postSmartChunk(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user && $user->can('payments.create') && $user->can('bank-reconciliations.edit'), 403);
+
+        $validated = $request->validate([
+            'account_id' => ['required', 'integer'],
+            'source_tag' => ['nullable', 'in:exact_auto,mistral_ai'],
+            'items' => ['required', 'array', 'min:1', 'max:20'],
+            'items.*.transaction_id' => ['required', 'integer'],
+            'items.*.student_id' => ['required', 'integer'],
+        ]);
+
+        $school = $this->school();
+        Account::query()->where('school_id', $school->id)->findOrFail($validated['account_id']);
+        $sourceTag = $validated['source_tag'] ?? 'exact_auto';
+
+        $postedCount = 0;
+        $postedAmount = 0.0;
+        $errors = [];
+        $results = [];
+
+        foreach ($validated['items'] as $entry) {
+            $txId = (int) $entry['transaction_id'];
+            $studentId = (int) $entry['student_id'];
+            try {
+                $transaction = BankTransaction::query()
+                    ->where('school_id', $school->id)
+                    ->where('account_id', (int) $validated['account_id'])
+                    ->findOrFail($txId);
+
+                $res = $this->allocationService->postSmart(
+                    $transaction,
+                    $studentId,
+                    true,
+                    (int) $user->id,
+                    $sourceTag
+                );
+
+                $postedCount++;
+                $postedAmount += (float) $res['payment']->amount;
+                $results[] = [
+                    'transaction_id' => $txId,
+                    'payment_id' => $res['payment']->id,
+                    'amount' => (float) $res['payment']->amount,
+                    'allocated_invoices' => $res['allocated_invoices'],
+                    'advance_balance' => $res['advance_balance'],
+                ];
+            } catch (\Throwable $exception) {
+                report($exception);
+                $errors[] = 'Line #' . $txId . ': ' . ($exception instanceof ValidationException
+                    ? collect($exception->errors())->flatten()->first()
+                    : 'posting failed; skipped safely.');
+            }
+        }
+
+        return response()->json([
+            'posted_count' => $postedCount,
+            'posted_amount' => round($postedAmount, 2),
+            'failed_count' => count($errors),
+            'errors' => $errors,
+            'results' => $results,
+        ])->header('Cache-Control', 'private, no-store, max-age=0');
     }
 
     private function school()

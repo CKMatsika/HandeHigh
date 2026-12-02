@@ -68,6 +68,120 @@
     @elseif(!$transactions || $transactions->isEmpty())
         <div class="rounded-xl border border-slate-800 bg-slate-900 p-8 text-center text-sm text-slate-300">{{ $deferredMode ? 'There are no deferred payment lines for '.$account->name.'.' : 'No active unmatched imported student-register credits remain for '.$account->name.'.' }}</div>
     @else
+        @if(!$deferredMode)
+            <section id="smart-ai-allocator"
+                class="rounded-xl border border-indigo-800/70 bg-slate-900/90 p-4 space-y-4"
+                data-account-id="{{ $account->id }}"
+                data-scan-url="{{ route('admin.bank-reconciliations.student-payment-allocation.scan-exact') }}"
+                data-ai-url="{{ route('admin.bank-reconciliations.student-payment-allocation.ai-match-chunk') }}"
+                data-post-url="{{ route('admin.bank-reconciliations.student-payment-allocation.post-smart-chunk') }}"
+                data-csrf="{{ csrf_token() }}"
+                data-period-open="{{ $period?->isOpen() ? '1' : '0' }}">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-base font-semibold text-indigo-200">Smart Auto-Allocation &amp; Mistral AI Matcher</h2>
+                        <p class="mt-1 text-xs text-slate-300">
+                            <strong>Stage 1:</strong> Instantly auto-match all 100% exact students, allocate to the invoice matching each payment date (Jan–Apr = Term 1, May–Aug = Term 2, Sep–Dec = Term 3), and cascade any excess balance to other outstanding 2026 invoices.<br>
+                            <strong>Stage 2:</strong> Run <strong>Mistral AI</strong> on the remaining unmatched names (typos, omitted middle names, spelling variants) for one-click review &amp; bulk posting.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" id="btn-scan-exact" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500">
+                            1. Scan All Pending Lines ({{ $transactions->total() }})
+                        </button>
+                    </div>
+                </div>
+
+                <div id="smart-scan-summary" class="hidden space-y-3">
+                    <div class="grid gap-3 md:grid-cols-3">
+                        <div class="rounded-lg border border-emerald-800/70 bg-emerald-950/30 p-3">
+                            <p class="text-xs text-emerald-300">Exact Matches Ready</p>
+                            <p class="mt-1 text-lg font-semibold text-white"><span id="stat-exact-count">0</span> lines · $<span id="stat-exact-amount">0.00</span></p>
+                            <p class="mt-0.5 text-[11px] text-emerald-200/80">Unique student + date-range invoice + auto overflow</p>
+                        </div>
+                        <div class="rounded-lg border border-violet-800/70 bg-violet-950/30 p-3">
+                            <p class="text-xs text-violet-300">Unmatched (For Mistral AI)</p>
+                            <p class="mt-1 text-lg font-semibold text-white"><span id="stat-unmatched-count">0</span> lines</p>
+                            <p class="mt-0.5 text-[11px] text-violet-200/80" id="stat-mistral-status">Ready for AI fuzzy matching</p>
+                        </div>
+                        <div class="flex flex-col justify-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                            <button type="button" id="btn-post-exact" class="hidden rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50" @disabled(!$period?->isOpen())>
+                                Post All Exact Matches
+                            </button>
+                            <button type="button" id="btn-run-mistral" class="hidden rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50">
+                                2. Run Mistral AI on Unmatched Lines
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="smart-progress-wrap" class="hidden rounded-lg border border-slate-700 bg-slate-950 p-3 space-y-2">
+                        <div class="flex items-center justify-between text-xs text-slate-200">
+                            <span id="smart-progress-label">Processing…</span>
+                            <span id="smart-progress-pct">0%</span>
+                        </div>
+                        <div class="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                            <div id="smart-progress-bar" class="h-full bg-emerald-500 transition-all duration-200" style="width: 0%"></div>
+                        </div>
+                        <p id="smart-progress-detail" class="text-[11px] text-slate-400"></p>
+                    </div>
+
+                    <div id="smart-errors-wrap" class="hidden rounded-lg border border-amber-700 bg-amber-950/40 p-3 text-xs text-amber-100">
+                        <p class="font-semibold">Some lines were skipped safely:</p>
+                        <ul id="smart-errors-list" class="mt-1 max-h-36 list-inside list-disc overflow-y-auto space-y-0.5"></ul>
+                    </div>
+
+                    <details id="exact-preview-details" class="hidden rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                        <summary class="cursor-pointer text-xs font-medium text-emerald-300">Preview Exact Matches &amp; Planned Invoice Allocations</summary>
+                        <div class="mt-3 max-h-72 overflow-auto">
+                            <table class="w-full text-left text-xs text-slate-200">
+                                <thead class="border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                                    <tr>
+                                        <th class="py-1.5 pr-3">Date &amp; Amount</th>
+                                        <th class="py-1.5 pr-3">Bank Name</th>
+                                        <th class="py-1.5 pr-3">Matched Student</th>
+                                        <th class="py-1.5">Auto-Allocation Plan</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="exact-preview-body" class="divide-y divide-slate-800/70"></tbody>
+                            </table>
+                        </div>
+                    </details>
+
+                    <div id="ai-suggestions-wrap" class="hidden rounded-lg border border-violet-800/70 bg-slate-950/80 p-3 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="text-sm font-semibold text-violet-200">Mistral AI Suggested Matches</h3>
+                                <p class="text-[11px] text-slate-400">Matches with confidence ≥ 85% are pre-checked. Review and approve to post in chunks.</p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" id="btn-ai-select-high" class="rounded border border-violet-700 px-2.5 py-1.5 text-xs text-violet-200 hover:bg-violet-950">Select ≥ 85%</button>
+                                <button type="button" id="btn-ai-clear" class="rounded border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800">Uncheck all</button>
+                                <button type="button" id="btn-post-ai" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50" @disabled(!$period?->isOpen())>
+                                    Approve &amp; Post Selected AI Matches
+                                </button>
+                            </div>
+                        </div>
+                        <div class="max-h-96 overflow-auto">
+                            <table class="w-full text-left text-xs text-slate-200">
+                                <thead class="border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                                    <tr>
+                                        <th class="py-1.5 pr-2">Use</th>
+                                        <th class="py-1.5 pr-3">Date &amp; Amount</th>
+                                        <th class="py-1.5 pr-3">Bank Name</th>
+                                        <th class="py-1.5 pr-3">Mistral AI Match</th>
+                                        <th class="py-1.5 pr-3">Conf.</th>
+                                        <th class="py-1.5 pr-3">Reason</th>
+                                        <th class="py-1.5">Allocation Plan</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ai-suggestions-body" class="divide-y divide-slate-800/70"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        @endif
+
         <form method="POST" action="{{ route('admin.bank-reconciliations.student-payment-allocation.post') }}" id="allocation-form" class="space-y-3">
             @csrf
             <input type="hidden" name="account_id" value="{{ $account->id }}">
@@ -264,6 +378,268 @@
         });
         if (incomplete) { event.preventDefault(); alert('Choose a student and Term 1 2026 invoice for every selected line.'); return; }
         if (!confirm(`Post ${selected.length} payment(s) through the ERP, create printable receipts and match each imported bank line?`)) event.preventDefault();
+    });
+})();
+
+(() => {
+    const root = document.getElementById('smart-ai-allocator');
+    if (!root) return;
+
+    const accountId = Number(root.dataset.accountId);
+    const scanUrl = root.dataset.scanUrl;
+    const aiUrl = root.dataset.aiUrl;
+    const postUrl = root.dataset.postUrl;
+    const csrf = root.dataset.csrf;
+    const periodOpen = root.dataset.periodOpen === '1';
+
+    const btnScan = document.getElementById('btn-scan-exact');
+    const summaryWrap = document.getElementById('smart-scan-summary');
+    const statExactCount = document.getElementById('stat-exact-count');
+    const statExactAmount = document.getElementById('stat-exact-amount');
+    const statUnmatchedCount = document.getElementById('stat-unmatched-count');
+    const statMistralStatus = document.getElementById('stat-mistral-status');
+    const btnPostExact = document.getElementById('btn-post-exact');
+    const btnRunMistral = document.getElementById('btn-run-mistral');
+    const progressWrap = document.getElementById('smart-progress-wrap');
+    const progressLabel = document.getElementById('smart-progress-label');
+    const progressPct = document.getElementById('smart-progress-pct');
+    const progressBar = document.getElementById('smart-progress-bar');
+    const progressDetail = document.getElementById('smart-progress-detail');
+    const errorsWrap = document.getElementById('smart-errors-wrap');
+    const errorsList = document.getElementById('smart-errors-list');
+    const exactDetails = document.getElementById('exact-preview-details');
+    const exactBody = document.getElementById('exact-preview-body');
+    const aiWrap = document.getElementById('ai-suggestions-wrap');
+    const aiBody = document.getElementById('ai-suggestions-body');
+    const btnAiSelectHigh = document.getElementById('btn-ai-select-high');
+    const btnAiClear = document.getElementById('btn-ai-clear');
+    const btnPostAi = document.getElementById('btn-post-ai');
+
+    let scanData = null;
+    let aiSuggestions = [];
+
+    const esc = (str) => String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    const fmtMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const setProgress = (label, done, total, detail = '') => {
+        progressWrap.classList.remove('hidden');
+        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+        progressLabel.textContent = label;
+        progressPct.textContent = `${pct}%`;
+        progressBar.style.width = `${pct}%`;
+        progressDetail.textContent = detail;
+    };
+
+    const showErrors = (errs) => {
+        if (!errs.length) { errorsWrap.classList.add('hidden'); return; }
+        errorsWrap.classList.remove('hidden');
+        errorsList.innerHTML = errs.map(e => `<li>${esc(e)}</li>`).join('');
+    };
+
+    const setBusy = (busy) => {
+        btnScan.disabled = busy;
+        btnPostExact.disabled = busy || !periodOpen;
+        btnRunMistral.disabled = busy;
+        btnPostAi.disabled = busy || !periodOpen;
+    };
+
+    btnScan.addEventListener('click', async () => {
+        setBusy(true);
+        btnScan.textContent = 'Scanning all pending lines…';
+        showErrors([]);
+        try {
+            const resp = await fetch(`${scanUrl}?account_id=${encodeURIComponent(accountId)}`, {
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (!resp.ok) throw new Error(`Scan failed (HTTP ${resp.status})`);
+            scanData = await resp.json();
+
+            summaryWrap.classList.remove('hidden');
+            statExactCount.textContent = scanData.exact_count;
+            statExactAmount.textContent = fmtMoney(scanData.exact_total_amount);
+            statUnmatchedCount.textContent = scanData.unmatched_count;
+
+            if (scanData.exact_count > 0) {
+                btnPostExact.classList.remove('hidden');
+                btnPostExact.textContent = `Post All ${scanData.exact_count} Exact Matches ($${fmtMoney(scanData.exact_total_amount)})`;
+                exactDetails.classList.remove('hidden');
+                exactBody.innerHTML = scanData.exact_matches.slice(0, 200).map(m => `
+                    <tr>
+                        <td class="py-1.5 pr-3 whitespace-nowrap">${esc(m.date)} · <strong>$${fmtMoney(m.amount)}</strong></td>
+                        <td class="py-1.5 pr-3">${esc(m.bank_name)}</td>
+                        <td class="py-1.5 pr-3 text-emerald-200">${esc(m.student_name)} <span class="text-slate-400">(${esc(m.student_number)})</span></td>
+                        <td class="py-1.5 text-slate-300">${esc(m.allocation_plan)}</td>
+                    </tr>
+                `).join('') + (scanData.exact_matches.length > 200
+                    ? `<tr><td colspan="4" class="py-2 text-center text-slate-400">Showing first 200 of ${scanData.exact_matches.length} exact matches. All ${scanData.exact_matches.length} will be posted.</td></tr>`
+                    : '');
+            } else {
+                btnPostExact.classList.add('hidden');
+                exactDetails.classList.add('hidden');
+            }
+
+            if (scanData.unmatched_count > 0) {
+                btnRunMistral.classList.remove('hidden');
+                if (scanData.mistral_configured) {
+                    statMistralStatus.textContent = 'Mistral AI ready for fuzzy student matching';
+                    btnRunMistral.textContent = `2. Run Mistral AI on ${scanData.unmatched_count} Unmatched Line(s)`;
+                } else {
+                    statMistralStatus.textContent = 'Set MISTRAL_API_KEY in Environment Variables to enable AI';
+                    btnRunMistral.textContent = '2. Run Mistral AI (API Key Missing)';
+                }
+            } else {
+                btnRunMistral.classList.add('hidden');
+                statMistralStatus.textContent = 'All pending lines matched exactly!';
+            }
+        } catch (err) {
+            showErrors([err.message || 'Scan failed.']);
+        } finally {
+            btnScan.textContent = 'Re-scan All Pending Lines';
+            setBusy(false);
+        }
+    });
+
+    const postItemsChunked = async (items, sourceTag, labelPrefix) => {
+        const chunkSize = 15;
+        let done = 0;
+        let totalPosted = 0;
+        let totalAmount = 0;
+        const allErrors = [];
+        setBusy(true);
+        showErrors([]);
+
+        for (let i = 0; i < items.length; i += chunkSize) {
+            const slice = items.slice(i, i + chunkSize);
+            setProgress(`${labelPrefix}: posting ${Math.min(i + slice.length, items.length)} of ${items.length}…`, done, items.length, `Posted ${totalPosted} · $${fmtMoney(totalAmount)}`);
+            try {
+                const resp = await fetch(postUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrf,
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    body: JSON.stringify({ account_id: accountId, source_tag: sourceTag, items: slice }),
+                });
+                const data = await resp.json();
+                if (!resp.ok) {
+                    allErrors.push(data.message || `Chunk failed (HTTP ${resp.status})`);
+                } else {
+                    totalPosted += Number(data.posted_count || 0);
+                    totalAmount += Number(data.posted_amount || 0);
+                    if (Array.isArray(data.errors) && data.errors.length) {
+                        allErrors.push(...data.errors);
+                    }
+                }
+            } catch (err) {
+                allErrors.push(err.message || 'Network error on chunk.');
+            }
+            done += slice.length;
+            setProgress(`${labelPrefix}: processed ${done} of ${items.length}`, done, items.length, `Posted ${totalPosted} payment(s) · $${fmtMoney(totalAmount)} · ${allErrors.length} skipped`);
+        }
+
+        showErrors(allErrors);
+        setBusy(false);
+
+        if (totalPosted > 0) {
+            setTimeout(() => window.location.reload(), allErrors.length ? 3000 : 1200);
+        }
+    };
+
+    btnPostExact.addEventListener('click', async () => {
+        if (!scanData || !scanData.exact_matches.length) return;
+        if (!confirm(`Auto-post ${scanData.exact_count} exact-matched payment(s) totaling $${fmtMoney(scanData.exact_total_amount)}?\n\nEach line will allocate to the payment-date term invoice first, cascade any excess to older open 2026 invoices, and record full receipts, GL journals, and bank reconciliation matches.`)) {
+            return;
+        }
+        const items = scanData.exact_matches.map(m => ({ transaction_id: m.transaction_id, student_id: m.student_id }));
+        await postItemsChunked(items, 'exact_auto', 'Exact Auto-Allocation');
+    });
+
+    btnRunMistral.addEventListener('click', async () => {
+        if (!scanData || !scanData.unmatched_ids.length) return;
+        const ids = scanData.unmatched_ids;
+        const chunkSize = 15;
+        aiSuggestions = [];
+        const allErrors = [];
+        setBusy(true);
+        showErrors([]);
+        aiWrap.classList.remove('hidden');
+        aiBody.innerHTML = '';
+
+        let done = 0;
+        for (let i = 0; i < ids.length; i += chunkSize) {
+            const slice = ids.slice(i, i + chunkSize);
+            setProgress(`Mistral AI matching ${Math.min(i + slice.length, ids.length)} of ${ids.length} unmatched line(s)…`, done, ids.length, `Matched so far: ${aiSuggestions.filter(s => s.student_id).length}`);
+            try {
+                const resp = await fetch(aiUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrf,
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    body: JSON.stringify({ account_id: accountId, transaction_ids: slice }),
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.ok) {
+                    allErrors.push(data.error || data.message || `Mistral AI failed (HTTP ${resp.status})`);
+                    break;
+                }
+                if (Array.isArray(data.suggestions)) {
+                    aiSuggestions.push(...data.suggestions);
+                }
+            } catch (err) {
+                allErrors.push(err.message || 'Network error calling Mistral AI.');
+                break;
+            }
+            done += slice.length;
+            setProgress(`Mistral AI analyzed ${done} of ${ids.length} line(s)`, done, ids.length, `Found ${aiSuggestions.filter(s => s.student_id).length} candidate match(es)`);
+        }
+
+        aiBody.innerHTML = aiSuggestions.map(s => {
+            const hasMatch = Boolean(s.student_id);
+            const highConf = hasMatch && s.confidence >= 85;
+            const badgeClass = !hasMatch ? 'bg-slate-800 text-slate-400' : (s.confidence >= 85 ? 'bg-emerald-900/70 text-emerald-200' : 'bg-amber-900/70 text-amber-200');
+            return `
+                <tr>
+                    <td class="py-1.5 pr-2">
+                        ${hasMatch ? `<input type="checkbox" class="ai-row-check rounded border-slate-600 bg-slate-950 text-emerald-500" data-tx="${s.transaction_id}" data-student="${s.student_id}" data-conf="${s.confidence}" ${highConf ? 'checked' : ''}>` : '—'}
+                    </td>
+                    <td class="py-1.5 pr-3 whitespace-nowrap">${esc(s.date)} · <strong>$${fmtMoney(s.amount)}</strong></td>
+                    <td class="py-1.5 pr-3">${esc(s.bank_name)}</td>
+                    <td class="py-1.5 pr-3">${hasMatch ? `<span class="text-emerald-200 font-medium">${esc(s.student_name)}</span> <span class="text-slate-400">(${esc(s.student_number)})</span>` : '<span class="text-slate-500">No match</span>'}</td>
+                    <td class="py-1.5 pr-3"><span class="rounded px-1.5 py-0.5 text-[11px] font-semibold ${badgeClass}">${s.confidence}%</span></td>
+                    <td class="py-1.5 pr-3 text-slate-300">${esc(s.reason)}</td>
+                    <td class="py-1.5 text-slate-300">${esc(s.allocation_plan)}</td>
+                </tr>
+            `;
+        }).join('');
+
+        showErrors(allErrors);
+        setBusy(false);
+    });
+
+    btnAiSelectHigh.addEventListener('click', () => {
+        aiBody.querySelectorAll('.ai-row-check').forEach(cb => { cb.checked = Number(cb.dataset.conf) >= 85; });
+    });
+
+    btnAiClear.addEventListener('click', () => {
+        aiBody.querySelectorAll('.ai-row-check').forEach(cb => { cb.checked = false; });
+    });
+
+    btnPostAi.addEventListener('click', async () => {
+        const checked = [...aiBody.querySelectorAll('.ai-row-check:checked')];
+        if (!checked.length) {
+            alert('Check at least one Mistral AI suggested match to post.');
+            return;
+        }
+        if (!confirm(`Approve and post ${checked.length} Mistral AI matched payment(s)?\n\nEach line will allocate to the payment-date term invoice first and cascade any excess balance to other open 2026 invoices.`)) {
+            return;
+        }
+        const items = checked.map(cb => ({ transaction_id: Number(cb.dataset.tx), student_id: Number(cb.dataset.student) }));
+        await postItemsChunked(items, 'mistral_ai', 'Mistral AI Posting');
     });
 })();
 </script>

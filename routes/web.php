@@ -473,6 +473,12 @@ Route::middleware(['auth'])->group(function () {
                 ->name('bank-reconciliations.student-payment-allocation.invoice-picker')->middleware('permission:bank-reconciliations.view|payments.view');
             Route::post('bank-reconciliations/student-payment-allocation/post', [BankStudentPaymentAllocationController::class, 'postSelected'])
                 ->name('bank-reconciliations.student-payment-allocation.post')->middleware('permission:payments.create|bank-reconciliations.edit');
+            Route::get('bank-reconciliations/student-payment-allocation/scan-exact', [BankStudentPaymentAllocationController::class, 'scanExact'])
+                ->name('bank-reconciliations.student-payment-allocation.scan-exact')->middleware('permission:bank-reconciliations.view|payments.view');
+            Route::post('bank-reconciliations/student-payment-allocation/ai-match-chunk', [BankStudentPaymentAllocationController::class, 'aiMatchChunk'])
+                ->name('bank-reconciliations.student-payment-allocation.ai-match-chunk')->middleware('permission:bank-reconciliations.view|payments.view');
+            Route::post('bank-reconciliations/student-payment-allocation/post-smart-chunk', [BankStudentPaymentAllocationController::class, 'postSmartChunk'])
+                ->name('bank-reconciliations.student-payment-allocation.post-smart-chunk')->middleware('permission:payments.create|bank-reconciliations.edit');
             Route::resource('bank-reconciliations', BankReconciliationController::class)->parameters(['bank-reconciliations' => 'bankReconciliation'])->only(['index', 'create', 'store', 'show'])
                 ->middlewareFor('show', 'can:view,bankReconciliation');
             Route::resource('interbank-transfers', InterbankTransferController::class)->only(['index', 'create', 'store']);

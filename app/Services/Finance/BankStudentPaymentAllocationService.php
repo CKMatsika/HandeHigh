@@ -490,7 +490,369 @@ class BankStudentPaymentAllocationService
         });
     }
 
-    private function parseSourceDescription(string $description): ?array
+    public function determineTermForDate(\Carbon\CarbonInterface $date): string
+    {
+        $month = (int) $date->month;
+
+        if ($month <= 4) {
+            return 'Term 1';
+        }
+
+        if ($month <= 8) {
+            return 'Term 2';
+        }
+
+        return 'Term 3';
+    }
+
+    public function canonicalTerm(?string $term): ?string
+    {
+        $clean = trim((string) $term);
+        foreach (self::TERM_VARIATIONS as $canonical => $variants) {
+            if (in_array($clean, $variants, true)) {
+                return $canonical;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Plan how a payment on $paymentDate should allocate across a student's open 2026 invoices:
+     * 1) Open invoice(s) matching the payment date's term first.
+     * 2) Any remaining balance cascades to other open 2026 invoices (oldest first).
+     * 3) Any leftover after all open 2026 invoices are cleared stays as Advance Credit (Prepaid Fees).
+     */
+    public function planInvoiceAllocations(
+        int $schoolId,
+        int $studentId,
+        float $paymentAmount,
+        \Carbon\CarbonInterface $paymentDate,
+        ?\Illuminate\Support\Collection $preloadedInvoices = null,
+        array &$simulatedBalancesCents = []
+    ): array {
+        $targetTerm = $this->determineTermForDate($paymentDate);
+
+        $openInvoices = $preloadedInvoices !== null
+            ? $preloadedInvoices->values()
+            : $this->openTermOneInvoicesQuery($schoolId, $studentId)->get();
+
+        $ordered = $openInvoices->sortBy(function (Invoice $inv) use ($targetTerm) {
+            $isTarget = $this->canonicalTerm($inv->term) === $targetTerm ? 0 : 1;
+            $issued = $inv->issued_at ? $inv->issued_at->format('Y-m-d') : '9999-12-31';
+
+            return sprintf('%d-%s-%010d', $isTarget, $issued, (int) $inv->id);
+        })->values();
+
+        $remainingCents = $this->cents($paymentAmount);
+        $allocations = [];
+
+        foreach ($ordered as $inv) {
+            if ($remainingCents <= 0) {
+                break;
+            }
+            $invId = (int) $inv->id;
+            $balCents = array_key_exists($invId, $simulatedBalancesCents)
+                ? (int) $simulatedBalancesCents[$invId]
+                : $this->cents($inv->balance);
+
+            if ($balCents <= 0) {
+                continue;
+            }
+
+            $takeCents = min($remainingCents, $balCents);
+            $allocations[] = [
+                'invoice' => $inv,
+                'invoice_id' => $invId,
+                'number' => $inv->number,
+                'term' => $this->canonicalTerm($inv->term) ?? (string) $inv->term,
+                'amount' => $takeCents / 100,
+                'remaining_after' => ($balCents - $takeCents) / 100,
+            ];
+            $remainingCents -= $takeCents;
+            if (array_key_exists($invId, $simulatedBalancesCents)) {
+                $simulatedBalancesCents[$invId] = $balCents - $takeCents;
+            }
+        }
+
+        return [
+            'target_term' => $targetTerm,
+            'primary_invoice' => $allocations[0]['invoice'] ?? null,
+            'allocations' => $allocations,
+            'advance_amount' => $remainingCents / 100,
+        ];
+    }
+
+    /**
+     * Post a bank line using date-based primary invoice selection + automatic overflow cascade
+     * to any other open 2026 invoices for the student.
+     */
+    public function postSmart(
+        BankTransaction $transaction,
+        int $studentId,
+        bool $referenceReviewed,
+        int $userId,
+        string $sourceTag = 'exact_auto'
+    ): array {
+        $plan = $this->planInvoiceAllocations(
+            (int) $transaction->school_id,
+            $studentId,
+            (float) $transaction->amount,
+            $transaction->transaction_date
+        );
+
+        $primaryInvoice = $plan['primary_invoice'];
+        $payment = $this->post(
+            $transaction,
+            $studentId,
+            $primaryInvoice ? (int) $primaryInvoice->id : null,
+            $referenceReviewed,
+            $userId
+        );
+
+        $allocatedSummary = [];
+        if ($primaryInvoice) {
+            $primaryApplied = min((float) $transaction->amount, (float) $primaryInvoice->balance);
+            $allocatedSummary[] = [
+                'invoice_id' => (int) $primaryInvoice->id,
+                'number' => $primaryInvoice->number,
+                'term' => $this->canonicalTerm($primaryInvoice->term) ?? (string) $primaryInvoice->term,
+                'amount' => round($primaryApplied, 2),
+            ];
+        }
+
+        // Cascade any remaining advance_balance to additional open 2026 invoices (oldest first)
+        if ($this->cents($payment->advance_balance) > 0) {
+            $extraInvoices = $this->openTermOneInvoicesQuery((int) $transaction->school_id, $studentId)
+                ->when($primaryInvoice, fn ($q) => $q->where('id', '!=', $primaryInvoice->id))
+                ->get();
+
+            foreach ($extraInvoices as $extraInvoice) {
+                $payment->refresh();
+                $advCents = $this->cents($payment->advance_balance);
+                if ($advCents <= 0) {
+                    break;
+                }
+
+                $appliedExtra = DB::transaction(function () use ($payment, $extraInvoice, $advCents, $userId, $sourceTag) {
+                    $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
+                    $lockedInvoice = Invoice::whereKey($extraInvoice->id)->lockForUpdate()->firstOrFail();
+
+                    $payAdvCents = $this->cents($lockedPayment->advance_balance);
+                    $invBalCents = $this->cents($lockedInvoice->balance);
+                    $takeCents = min($payAdvCents, $invBalCents, $advCents);
+                    if ($takeCents <= 0) {
+                        return 0.0;
+                    }
+
+                    $applyAmount = $takeCents / 100;
+                    $itemAllocations = $this->fifoItemAllocations($lockedInvoice, $applyAmount);
+                    $itemAllocations = app(ScholarshipService::class)->paymentAllocations($lockedInvoice, $itemAllocations, $applyAmount);
+
+                    $lockedPayment->update([
+                        'advance_balance' => max(0, $payAdvCents - $takeCents) / 100,
+                    ]);
+
+                    if ($itemAllocations) {
+                        $items = $lockedInvoice->items()->with('feeStructure')->whereIn('id', array_keys($itemAllocations))->get()->keyBy('id');
+                        foreach ($itemAllocations as $itemId => $allocAmt) {
+                            $item = $items->get($itemId);
+                            PaymentAllocation::create([
+                                'payment_id' => $lockedPayment->id,
+                                'invoice_id' => $lockedInvoice->id,
+                                'invoice_item_id' => $itemId,
+                                'vote_code' => $item?->effective_vote_code,
+                                'amount' => $allocAmt,
+                            ]);
+                        }
+                    } else {
+                        PaymentAllocation::create([
+                            'payment_id' => $lockedPayment->id,
+                            'invoice_id' => $lockedInvoice->id,
+                            'amount' => $applyAmount,
+                        ]);
+                    }
+
+                    $newBal = max(0, $invBalCents - $takeCents) / 100;
+                    $lockedInvoice->update([
+                        'balance' => $newBal,
+                        'status' => $newBal <= 0 ? 'paid' : 'partial',
+                    ]);
+
+                    app(AccountingService::class)->postAdvanceAllocation($lockedPayment, $lockedInvoice, $applyAmount);
+
+                    AuditLog::create([
+                        'school_id' => $lockedPayment->school_id,
+                        'user_id' => $userId,
+                        'action' => 'student_bank_payment_overflow_allocated',
+                        'model_type' => Payment::class,
+                        'model_id' => $lockedPayment->id,
+                        'module' => 'finance',
+                        'new_values' => [
+                            'invoice_id' => $lockedInvoice->id,
+                            'invoice_number' => $lockedInvoice->number,
+                            'applied_amount' => $applyAmount,
+                            'remaining_advance_balance' => (float) $lockedPayment->advance_balance,
+                            'source_tag' => $sourceTag,
+                        ],
+                        'description' => "Automatically cascaded overpayment balance to outstanding invoice {$lockedInvoice->number} ({$sourceTag}).",
+                        'ip_address' => request()->ip(),
+                        'user_agent' => substr((string) request()->userAgent(), 0, 255),
+                    ]);
+
+                    return $applyAmount;
+                });
+
+                if ($appliedExtra > 0) {
+                    $allocatedSummary[] = [
+                        'invoice_id' => (int) $extraInvoice->id,
+                        'number' => $extraInvoice->number,
+                        'term' => $this->canonicalTerm($extraInvoice->term) ?? (string) $extraInvoice->term,
+                        'amount' => round($appliedExtra, 2),
+                    ];
+                }
+            }
+        }
+
+        $payment->refresh();
+
+        return [
+            'payment' => $payment,
+            'allocated_invoices' => $allocatedSummary,
+            'advance_balance' => (float) $payment->advance_balance,
+        ];
+    }
+
+    /**
+     * Fast single-pass scan of all active pending lines for an account to separate:
+     * - 100% unique exact student matches (ready for bulk chunked auto-posting)
+     * - Unmatched / ambiguous lines (ready for Mistral AI smart matching or manual review)
+     */
+    public function scanExactMatches(int $schoolId, int $accountId): array
+    {
+        $pending = $this->pendingQuery($schoolId, $accountId)
+            ->select(['id', 'school_id', 'account_id', 'transaction_date', 'amount', 'description', 'reference_number'])
+            ->get();
+
+        $students = Student::query()
+            ->where('school_id', $schoolId)
+            ->select(['id', 'school_id', 'first_name', 'last_name', 'other_names', 'admission_number', 'registration_number'])
+            ->orderBy('id')
+            ->get();
+
+        $byNumber = [];
+        $byFullName = [];
+        foreach ($students as $student) {
+            foreach ([$student->admission_number, $student->registration_number] as $num) {
+                $cleanNum = trim((string) $num);
+                if ($cleanNum !== '') {
+                    $byNumber[$cleanNum][$student->id] = $student;
+                }
+            }
+            $surname = mb_strtolower(trim((string) $student->last_name));
+            $given = $this->normalizeName(trim(implode(' ', array_filter([$student->first_name, $student->other_names]))));
+            if ($surname !== '' && $given !== '') {
+                $byFullName[$surname . '|' . $given][$student->id] = $student;
+            }
+        }
+
+        $openInvoicesByStudent = Invoice::query()
+            ->select(['id', 'school_id', 'student_id', 'number', 'academic_year', 'term', 'total_amount', 'balance', 'status', 'issued_at'])
+            ->where('school_id', $schoolId)
+            ->where('academic_year', '2026')
+            ->whereIn('term', self::ALLOWED_TERM_VALUES)
+            ->whereNotIn('status', ['cancelled', 'void', 'deleted'])
+            ->where('balance', '>', 0)
+            ->orderBy('issued_at')
+            ->orderBy('id')
+            ->get()
+            ->groupBy('student_id');
+
+        $simulatedBalancesCents = [];
+        foreach ($openInvoicesByStudent as $studentInvoices) {
+            foreach ($studentInvoices as $inv) {
+                $simulatedBalancesCents[(int) $inv->id] = $this->cents($inv->balance);
+            }
+        }
+
+        $exactMatches = [];
+        $unmatched = [];
+        $exactTotalCents = 0;
+
+        foreach ($pending as $tx) {
+            $source = $this->parseSourceDescription((string) $tx->description);
+            $matchedStudent = null;
+            $matchBasis = null;
+
+            if ($source) {
+                $num = $source['student_number'];
+                if ($num !== '' && $num !== '[number blank]' && isset($byNumber[$num]) && count($byNumber[$num]) === 1) {
+                    $matchedStudent = array_values($byNumber[$num])[0];
+                    $matchBasis = 'Exact student number';
+                } elseif ($source['surname'] !== '' && $source['given_names'] !== '') {
+                    $key = mb_strtolower($source['surname']) . '|' . $this->normalizeName($source['given_names']);
+                    if (isset($byFullName[$key]) && count($byFullName[$key]) === 1) {
+                        $matchedStudent = array_values($byFullName[$key])[0];
+                        $matchBasis = 'Exact full name';
+                    }
+                }
+            }
+
+            if ($matchedStudent) {
+                $studentInvoices = $openInvoicesByStudent->get($matchedStudent->id, collect());
+                $plan = $this->planInvoiceAllocations(
+                    $schoolId,
+                    (int) $matchedStudent->id,
+                    (float) $tx->amount,
+                    $tx->transaction_date,
+                    $studentInvoices,
+                    $simulatedBalancesCents
+                );
+
+                $allocText = collect($plan['allocations'])->map(
+                    fn ($a) => $a['number'] . ' (' . $a['term'] . ': $' . number_format($a['amount'], 2) . ')'
+                )->implode(' + ');
+
+                if ($plan['advance_amount'] > 0.005) {
+                    $allocText = trim($allocText . ($allocText !== '' ? ' + ' : '') . 'Advance: $' . number_format($plan['advance_amount'], 2));
+                }
+
+                $exactTotalCents += $this->cents($tx->amount);
+                $exactMatches[] = [
+                    'transaction_id' => (int) $tx->id,
+                    'date' => $tx->transaction_date->format('d M Y'),
+                    'amount' => round((float) $tx->amount, 2),
+                    'bank_name' => $source['student_name'] ?? (string) $tx->description,
+                    'student_id' => (int) $matchedStudent->id,
+                    'student_name' => trim($matchedStudent->first_name . ' ' . $matchedStudent->other_names . ' ' . $matchedStudent->last_name),
+                    'student_number' => $matchedStudent->admission_number ?: $matchedStudent->registration_number ?: ('#' . $matchedStudent->id),
+                    'match_basis' => $matchBasis,
+                    'target_term' => $plan['target_term'],
+                    'allocation_plan' => $allocText ?: 'Advance Credit',
+                    'advance_amount' => $plan['advance_amount'],
+                ];
+            } else {
+                $unmatched[] = [
+                    'transaction_id' => (int) $tx->id,
+                    'date' => $tx->transaction_date->format('d M Y'),
+                    'amount' => round((float) $tx->amount, 2),
+                    'bank_name' => $source['student_name'] ?? (string) $tx->description,
+                    'student_number' => $source['student_number'] ?? '',
+                ];
+            }
+        }
+
+        return [
+            'total_pending' => $pending->count(),
+            'exact_count' => count($exactMatches),
+            'exact_total_amount' => $exactTotalCents / 100,
+            'unmatched_count' => count($unmatched),
+            'exact_matches' => $exactMatches,
+            'unmatched_ids' => array_column($unmatched, 'transaction_id'),
+        ];
+    }
+
+    public function parseSourceDescription(string $description): ?array
     {
         if (! preg_match('/^Synthetic register import; Student ([^;]*); (.*?); source row (\d+); payment (\d+)$/', $description, $matches)) {
             return null;
@@ -570,7 +932,7 @@ class BankStudentPaymentAllocationService
         return $allocations;
     }
 
-    private function normalizeName(string $value): string
+    public function normalizeName(string $value): string
     {
         return mb_strtolower(preg_replace('/[^\pL\pN]+/u', '', trim($value)) ?? '');
     }
