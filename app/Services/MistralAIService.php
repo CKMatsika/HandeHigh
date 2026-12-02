@@ -17,6 +17,8 @@ class MistralAIService
 
     private int $timeout;
 
+    private ?string $lastError = null;
+
     public function __construct()
     {
         $this->apiKey = config('services.mistral.key');
@@ -28,6 +30,11 @@ class MistralAIService
     public function isConfigured(): bool
     {
         return filled($this->apiKey);
+    }
+
+    public function lastError(): ?string
+    {
+        return $this->lastError;
     }
 
     /**
@@ -66,7 +73,11 @@ class MistralAIService
      */
     public function ask(string $prompt, ?string $systemPrompt = null, ?string $model = null, array $options = []): ?string
     {
+        $this->lastError = null;
+
         if (! $this->isConfigured()) {
+            $this->lastError = 'Mistral AI API key is not configured.';
+
             return null;
         }
 
@@ -80,7 +91,21 @@ class MistralAIService
             $data = $this->chat($messages, $model, $options);
 
             return data_get($data, 'choices.0.message.content');
-        } catch (RequestException|Throwable $e) {
+        } catch (RequestException $e) {
+            $status = $e->response?->status();
+            $apiMessage = data_get($e->response?->json(), 'message') ?: $e->getMessage();
+            $this->lastError = "Mistral API HTTP {$status}: {$apiMessage}";
+
+            Log::warning('Mistral AI HTTP error', [
+                'status' => $status,
+                'message' => $apiMessage,
+                'model' => $model ?: $this->defaultModel,
+            ]);
+
+            return null;
+        } catch (Throwable $e) {
+            $this->lastError = $e->getMessage();
+
             Log::warning('Mistral AI request failed', [
                 'message' => $e->getMessage(),
                 'model' => $model ?: $this->defaultModel,
@@ -105,9 +130,16 @@ class MistralAIService
             return null;
         }
 
-        $decoded = json_decode($content, true);
+        $cleaned = trim((string) preg_replace('/^```(?:json)?\s*|\s*```$/i', '', trim($content)));
+        $decoded = json_decode($cleaned, true);
 
-        return is_array($decoded) ? $decoded : null;
+        if (! is_array($decoded)) {
+            $this->lastError = 'Mistral AI returned non-JSON content.';
+
+            return null;
+        }
+
+        return $decoded;
     }
 
     /**

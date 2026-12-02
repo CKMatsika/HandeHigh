@@ -587,6 +587,9 @@
                     allErrors.push(data.error || data.message || `Mistral AI failed (HTTP ${resp.status})`);
                     break;
                 }
+                if (data.notice && !allErrors.includes(data.notice)) {
+                    allErrors.push(data.notice);
+                }
                 if (Array.isArray(data.suggestions)) {
                     aiSuggestions.push(...data.suggestions);
                 }

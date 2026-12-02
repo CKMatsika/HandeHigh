@@ -98,6 +98,7 @@ class BankStudentPaymentAIMatcherService
         }
 
         $aiByTx = [];
+        $fallbackNotice = null;
         if (! empty($batchPayload)) {
             $systemPrompt = <<<'PROMPT'
 You are a precision Zimbabwean school finance reconciliation assistant.
@@ -125,30 +126,52 @@ PROMPT;
 
             $decoded = $this->mistral->json($userPrompt, $systemPrompt);
             if ($decoded === null || ! isset($decoded['matches']) || ! is_array($decoded['matches'])) {
-                return [
-                    'ok' => false,
-                    'error' => 'Mistral AI did not return a valid JSON response. Check server logs or API connectivity.',
-                    'suggestions' => [],
-                ];
-            }
+                $mistralError = $this->mistral->lastError() ?: 'Mistral AI did not return a valid JSON response.';
+                $fallbackNotice = $mistralError . ' — Used local fuzzy matcher fallback so you can still review and post.';
 
-            foreach ($decoded['matches'] as $row) {
-                if (! is_array($row) || ! isset($row['transaction_id'])) {
-                    continue;
+                // Deterministic local fuzzy fallback using top candidate similarity scores
+                foreach ($batchPayload as $line) {
+                    $txId = (int) $line['transaction_id'];
+                    $top = $line['candidates'][0] ?? null;
+                    $second = $line['candidates'][1] ?? null;
+                    $topScore = (float) ($top['similarity_score'] ?? 0);
+                    $secondScore = (float) ($second['similarity_score'] ?? 0);
+                    $gap = $topScore - $secondScore;
+
+                    if ($top && $topScore >= 0.72) {
+                        $conf = (int) round(min(92, $topScore * 100 - ($gap < 0.08 && $second ? 12 : 0)));
+                        $aiByTx[$txId] = [
+                            'student_id' => (int) $top['student_id'],
+                            'confidence' => max(50, $conf),
+                            'reason' => sprintf('Local fuzzy match (%.0f%% name similarity%s).', $topScore * 100, $gap < 0.08 && $second ? '; close runner-up—verify carefully' : ''),
+                        ];
+                    } else {
+                        $aiByTx[$txId] = [
+                            'student_id' => null,
+                            'confidence' => 0,
+                            'reason' => 'No strong fuzzy match found locally.',
+                        ];
+                    }
                 }
-                $txId = (int) $row['transaction_id'];
-                $studentId = isset($row['student_id']) && is_numeric($row['student_id']) ? (int) $row['student_id'] : null;
+            } else {
+                foreach ($decoded['matches'] as $row) {
+                    if (! is_array($row) || ! isset($row['transaction_id'])) {
+                        continue;
+                    }
+                    $txId = (int) $row['transaction_id'];
+                    $studentId = isset($row['student_id']) && is_numeric($row['student_id']) ? (int) $row['student_id'] : null;
 
-                // Enforce strict server-side candidate whitelist
-                if ($studentId !== null && ! in_array($studentId, $allowedCandidateIdsByTx[$txId] ?? [], true)) {
-                    $studentId = null;
+                    // Enforce strict server-side candidate whitelist
+                    if ($studentId !== null && ! in_array($studentId, $allowedCandidateIdsByTx[$txId] ?? [], true)) {
+                        $studentId = null;
+                    }
+
+                    $aiByTx[$txId] = [
+                        'student_id' => $studentId,
+                        'confidence' => max(0, min(100, (int) ($row['confidence'] ?? 0))),
+                        'reason' => trim((string) ($row['reason'] ?? '')),
+                    ];
                 }
-
-                $aiByTx[$txId] = [
-                    'student_id' => $studentId,
-                    'confidence' => max(0, min(100, (int) ($row['confidence'] ?? 0))),
-                    'reason' => trim((string) ($row['reason'] ?? '')),
-                ];
             }
         }
 
@@ -201,6 +224,7 @@ PROMPT;
         return [
             'ok' => true,
             'error' => null,
+            'notice' => $fallbackNotice,
             'suggestions' => $suggestions,
         ];
     }
@@ -292,6 +316,7 @@ PROMPT;
                 'student_id' => (int) $s->id,
                 'full_name' => $entry['full_name'],
                 'student_number' => $s->admission_number ?: $s->registration_number ?: null,
+                'similarity_score' => round((float) $entry['score'], 3),
                 'open_2026_invoices' => $invs,
             ];
         }, $top);
