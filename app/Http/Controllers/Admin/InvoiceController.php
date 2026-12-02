@@ -1580,9 +1580,9 @@ class InvoiceController extends Controller
             abort(400, 'No school context available for this user.');
         }
 
-        $cohortMode = in_array($request->input('cohort_mode'), ['prior_term_paid', 'all_active'], true)
+        $cohortMode = in_array($request->input('cohort_mode'), ['prior_term_invoiced', 'prior_term_paid', 'all_active'], true)
             ? (string) $request->input('cohort_mode')
-            : 'prior_term_paid';
+            : 'prior_term_invoiced';
 
         $targetYear = trim((string) $request->input('target_academic_year', now()->format('Y')));
         if ($targetYear === '') {
@@ -1614,9 +1614,9 @@ class InvoiceController extends Controller
         $includeTransport = $request->has('preview') ? $request->boolean('include_transport') : true;
         $includeOptional = $request->has('preview') ? $request->boolean('include_optional_fees') : false;
 
-        $pricingMode = in_array($request->input('pricing_mode'), ['hybrid_carry_forward', 'term_schedule_only'], true)
+        $pricingMode = in_array($request->input('pricing_mode'), ['carry_forward_all', 'hybrid_carry_forward', 'term_schedule_only'], true)
             ? (string) $request->input('pricing_mode')
-            : ($cohortMode === 'prior_term_paid' ? 'hybrid_carry_forward' : 'term_schedule_only');
+            : (in_array($cohortMode, ['prior_term_invoiced', 'prior_term_paid'], true) ? 'carry_forward_all' : 'term_schedule_only');
 
         $allCarryForwardFormOptions = ['Form 1', 'Form 2', 'Form 3', 'Form 4', 'Form 5', 'Form 6'];
         if ($request->has('preview')) {
@@ -1684,8 +1684,8 @@ class InvoiceController extends Controller
         }
 
         $validated = $request->validate([
-            'cohort_mode' => ['nullable', 'in:prior_term_paid,all_active'],
-            'pricing_mode' => ['nullable', 'in:hybrid_carry_forward,term_schedule_only'],
+            'cohort_mode' => ['nullable', 'in:prior_term_invoiced,prior_term_paid,all_active'],
+            'pricing_mode' => ['nullable', 'in:carry_forward_all,hybrid_carry_forward,term_schedule_only'],
             'carry_forward_forms' => ['nullable', 'array'],
             'carry_forward_forms.*' => ['string'],
             'target_academic_year' => ['required', 'string'],
@@ -1730,7 +1730,10 @@ class InvoiceController extends Controller
                 ->orderBy('code')
                 ->get();
 
-            if ($feeStructures->isEmpty() && ($pricingMode !== 'hybrid_carry_forward' || empty($carryForwardForms))) {
+            $needsCarryForward = $pricingMode === 'carry_forward_all'
+                || ($pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms));
+
+            if ($feeStructures->isEmpty() && ! $needsCarryForward) {
                 $errMsg = "No Fee Structures are configured for {$targetYear} {$targetTerm}. Please add Day/Boarding fee structures under Finance → Fee Structure first.";
                 return response()->json(['message' => $errMsg], 422);
             }
@@ -1766,7 +1769,7 @@ class InvoiceController extends Controller
                 ->flip();
 
             // Pre-load latest source-term invoice items ONLY for these 25 students when carry-forward is active
-            $sourceItemsByStudent = $pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms)
+            $sourceItemsByStudent = $needsCarryForward
                 ? $this->loadLatestSourceInvoiceItemsByStudent($school->id, $sourceYear, $sourceTerm, $requestedStudentIds)
                 : [];
 
@@ -2138,7 +2141,8 @@ class InvoiceController extends Controller
         $estimatedBatchTotal = 0.0;
         $totalEligibleBeforeCap = 0;
 
-        if ($cohortMode === 'prior_term_paid') {
+        if (in_array($cohortMode, ['prior_term_paid', 'prior_term_invoiced'], true)) {
+            $requirePriorPayment = $cohortMode === 'prior_term_paid';
             $sourceTermVars = $this->getTermVariations($sourceTerm);
 
             // Load all non-cancelled source-term invoices + grouped allocations in 2 fast queries
@@ -2184,9 +2188,11 @@ class InvoiceController extends Controller
                 $sourceStatsByStudent[$sid]['balance_total'] += $invBalance;
             }
 
-            // Pre-load latest source invoice items in 1 query when hybrid carry-forward is active
+            // Pre-load latest source invoice items in 1 query when carry-forward is active
             $sourceItemsByStudent = [];
-            if ($pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms) && ! empty($latestSourceInvoiceIdByStudent)) {
+            $loadSourceItems = $pricingMode === 'carry_forward_all'
+                || ($pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms));
+            if ($loadSourceItems && ! empty($latestSourceInvoiceIdByStudent)) {
                 $itemsByInvoiceId = InvoiceItem::whereIn('invoice_id', array_values($latestSourceInvoiceIdByStudent))
                     ->orderBy('id')
                     ->get([
@@ -2214,7 +2220,7 @@ class InvoiceController extends Controller
 
             foreach ($students as $student) {
                 $stats = $sourceStatsByStudent[$student->id];
-                if ($stats['paid_total'] > 0.005 && ! $existingTargetInvoices->has($student->id)) {
+                if ((! $requirePriorPayment || $stats['paid_total'] > 0.005) && ! $existingTargetInvoices->has($student->id)) {
                     $totalEligibleBeforeCap++;
                 }
             }
@@ -2238,8 +2244,8 @@ class InvoiceController extends Controller
                     );
                 $studentClassName = $enrollment?->class?->name ?: $enrollment?->class_name ?: $student->class_name;
 
-                // Must have at least one payment recorded against the source-term invoice (even partial)
-                if ($stats['paid_total'] <= 0.005) {
+                // Must have at least one payment recorded against the source-term invoice when prior_term_paid is active
+                if ($requirePriorPayment && $stats['paid_total'] <= 0.005) {
                     $excludedUnpaidRows[] = [
                         'student' => $student,
                         'grade' => $studentGrade ?: '—',
@@ -2334,7 +2340,9 @@ class InvoiceController extends Controller
                         'grade', 'class_name', 'is_boarding', 'has_transport', 'status',
                     ]);
 
-            $sourceItemsByStudent = $pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms) && $students->isNotEmpty()
+            $loadSourceItemsAll = $pricingMode === 'carry_forward_all'
+                || ($pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms));
+            $sourceItemsByStudent = $loadSourceItemsAll && $students->isNotEmpty()
                 ? $this->loadLatestSourceInvoiceItemsByStudent($school->id, $sourceYear, $sourceTerm, $students->pluck('id')->all())
                 : [];
 
@@ -2514,8 +2522,8 @@ class InvoiceController extends Controller
         array $sourceItems,
         \App\Services\StudentClassMappingService $classMapping,
     ): array {
-        $shouldCarryForward = false;
-        if ($pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms) && filled($studentGrade)) {
+        $shouldCarryForward = $pricingMode === 'carry_forward_all';
+        if (! $shouldCarryForward && $pricingMode === 'hybrid_carry_forward' && ! empty($carryForwardForms) && filled($studentGrade)) {
             foreach ($carryForwardForms as $cfForm) {
                 if ($classMapping->gradesMatch($cfForm, $studentGrade)) {
                     $shouldCarryForward = true;

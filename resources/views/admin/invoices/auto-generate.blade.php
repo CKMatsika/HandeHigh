@@ -52,8 +52,11 @@
                 <label class="block text-[11px] font-medium mb-1 text-slate-300" for="cohort_mode">Cohort Selection Mode</label>
                 <select id="cohort_mode" name="cohort_mode"
                         class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
+                    <option value="prior_term_invoiced" {{ $cohortMode === 'prior_term_invoiced' ? 'selected' : '' }}>
+                        All Prior-Term Invoiced Students (Paid &amp; Unpaid — Exact Cohort)
+                    </option>
                     <option value="prior_term_paid" {{ $cohortMode === 'prior_term_paid' ? 'selected' : '' }}>
-                        Prior-Term Paid Rollover (Invoiced &amp; Paid in Previous Term — Recommended)
+                        Prior-Term Paid Rollover (Only Students Who Paid in Previous Term)
                     </option>
                     <option value="all_active" {{ $cohortMode === 'all_active' ? 'selected' : '' }}>
                         All Active Enrolled Students (School-Wide)
@@ -86,7 +89,7 @@
             </div>
         </div>
 
-        <div id="prior-term-fields" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 {{ $cohortMode === 'prior_term_paid' ? '' : 'hidden' }}">
+        <div id="prior-term-fields" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 {{ in_array($cohortMode, ['prior_term_paid', 'prior_term_invoiced'], true) ? '' : 'hidden' }}">
             <div>
                 <label class="block text-[11px] font-medium mb-1 text-sky-300" for="source_academic_year">Check Previous Year</label>
                 <select id="source_academic_year" name="source_academic_year"
@@ -100,7 +103,7 @@
             </div>
 
             <div>
-                <label class="block text-[11px] font-medium mb-1 text-sky-300" for="source_term">Check Previous Term (Invoiced &amp; Paid)</label>
+                <label class="block text-[11px] font-medium mb-1 text-sky-300" for="source_term">Check Previous Term (Source Cohort)</label>
                 <select id="source_term" name="source_term"
                         class="w-full rounded-lg border border-sky-500/40 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
                     @foreach ($terms as $termOption)
@@ -126,18 +129,18 @@
             </div>
         </div>
 
-        <div id="legacy-date-fields" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 {{ $cohortMode === 'prior_term_paid' ? 'hidden' : '' }}">
+        <div id="legacy-date-fields" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 {{ in_array($cohortMode, ['prior_term_paid', 'prior_term_invoiced'], true) ? 'hidden' : '' }}">
             <div>
                 <label class="block text-[11px] font-medium mb-1 text-slate-300" for="generation_date_legacy">Invoice Issue Date</label>
                 <input type="date" id="generation_date_legacy" name="generation_date"
-                       value="{{ $generationDate }}" {{ $cohortMode === 'prior_term_paid' ? 'disabled' : '' }}
+                       value="{{ $generationDate }}" {{ in_array($cohortMode, ['prior_term_paid', 'prior_term_invoiced'], true) ? 'disabled' : '' }}
                        class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
             </div>
 
             <div>
                 <label class="block text-[11px] font-medium mb-1 text-slate-300" for="due_date_legacy">Invoice Due Date</label>
                 <input type="date" id="due_date_legacy" name="due_date"
-                       value="{{ $dueDate }}" {{ $cohortMode === 'prior_term_paid' ? 'disabled' : '' }}
+                       value="{{ $dueDate }}" {{ in_array($cohortMode, ['prior_term_paid', 'prior_term_invoiced'], true) ? 'disabled' : '' }}
                        class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
             </div>
         </div>
@@ -148,6 +151,9 @@
                     <label class="block text-[11px] font-medium mb-1 text-indigo-300" for="pricing_mode">Fee Pricing Mode</label>
                     <select id="pricing_mode" name="pricing_mode"
                             class="w-full rounded-lg border border-indigo-500/40 bg-slate-950/70 px-3 py-2 text-xs text-slate-100">
+                        <option value="carry_forward_all" {{ $pricingMode === 'carry_forward_all' ? 'selected' : '' }}>
+                            Exact Carry-Forward All Forms (Copy {{ $sourceTerm }} Invoice 1:1 — No Changes)
+                        </option>
                         <option value="hybrid_carry_forward" {{ $pricingMode === 'hybrid_carry_forward' ? 'selected' : '' }}>
                             Hybrid Carry-Forward (Copy {{ $sourceTerm }} exact fees for selected forms; use {{ $targetTerm }} schedule for others)
                         </option>
@@ -348,7 +354,7 @@
                             <th class="px-4 py-2.5 text-left">Student</th>
                             <th class="px-4 py-2.5 text-left">Grade / Class</th>
                             <th class="px-4 py-2.5 text-left">Residency</th>
-                            @if ($cohortMode === 'prior_term_paid')
+                            @if (in_array($cohortMode, ['prior_term_paid', 'prior_term_invoiced'], true))
                                 <th class="px-4 py-2.5 text-right">{{ $sourceTerm }} Invoiced</th>
                                 <th class="px-4 py-2.5 text-right">{{ $sourceTerm }} Paid</th>
                                 <th class="px-4 py-2.5 text-right">{{ $sourceTerm }} Balance</th>
@@ -382,7 +388,7 @@
                                         </span>
                                     @endif
                                 </td>
-                                @if ($cohortMode === 'prior_term_paid')
+                                @if (in_array($cohortMode, ['prior_term_paid', 'prior_term_invoiced'], true))
                                     <td class="px-4 py-2 text-right font-mono">${{ number_format($row['source_invoiced'], 2) }}</td>
                                     <td class="px-4 py-2 text-right font-mono text-emerald-400">${{ number_format($row['source_paid'], 2) }}</td>
                                     <td class="px-4 py-2 text-right font-mono {{ $row['source_balance'] > 0.005 ? 'text-amber-300' : 'text-slate-400' }}">
@@ -472,7 +478,7 @@
             const sourceTermEl = document.getElementById('source_term');
 
             function syncModeVisibility() {
-                const isPrior = modeEl && modeEl.value === 'prior_term_paid';
+                const isPrior = modeEl && (modeEl.value === 'prior_term_paid' || modeEl.value === 'prior_term_invoiced');
                 if (priorFields) {
                     priorFields.classList.toggle('hidden', !isPrior);
                     priorFields.querySelectorAll('input, select').forEach(function (el) {
@@ -520,7 +526,7 @@
             const dueDateLegacy = document.getElementById('due_date_legacy');
 
             function syncSelectedDatesToPostForm() {
-                const isPrior = modeEl && modeEl.value === 'prior_term_paid';
+                const isPrior = modeEl && (modeEl.value === 'prior_term_paid' || modeEl.value === 'prior_term_invoiced');
                 const activeGen = isPrior ? genDatePrimary : genDateLegacy;
                 const activeDue = isPrior ? dueDatePrimary : dueDateLegacy;
                 const genVal = activeGen && activeGen.value ? activeGen.value : (postGenDateEl ? postGenDateEl.value : '');
