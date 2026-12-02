@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use App\Models\BankTransaction;
 use App\Models\Invoice;
 use App\Models\Student;
+use App\Services\GeminiAIService;
 use App\Services\MistralAIService;
 use Illuminate\Support\Collection;
 
@@ -12,12 +13,13 @@ class BankStudentPaymentAIMatcherService
 {
     public function __construct(
         private MistralAIService $mistral,
+        private GeminiAIService $gemini,
         private BankStudentPaymentAllocationService $allocationService
     ) {}
 
     public function isAvailable(): bool
     {
-        return $this->mistral->isConfigured();
+        return $this->mistral->isConfigured() || $this->gemini->isConfigured();
     }
 
     /**
@@ -29,14 +31,6 @@ class BankStudentPaymentAIMatcherService
      */
     public function matchBatch(int $schoolId, int $accountId, array $transactionIds): array
     {
-        if (! $this->mistral->isConfigured()) {
-            return [
-                'ok' => false,
-                'error' => 'Mistral AI API key is not configured on this environment. Add MISTRAL_API_KEY in Environment Variables.',
-                'suggestions' => [],
-            ];
-        }
-
         $ids = array_values(array_unique(array_map('intval', $transactionIds)));
         if (empty($ids)) {
             return ['ok' => true, 'error' => null, 'suggestions' => []];
@@ -124,10 +118,38 @@ PROMPT;
 
             $userPrompt = "Match these imported bank payment lines:\n" . json_encode(['lines' => $batchPayload], JSON_UNESCAPED_UNICODE);
 
-            $decoded = $this->mistral->json($userPrompt, $systemPrompt);
-            if ($decoded === null || ! isset($decoded['matches']) || ! is_array($decoded['matches'])) {
-                $mistralError = $this->mistral->lastError() ?: 'Mistral AI did not return a valid JSON response.';
-                $fallbackNotice = $mistralError . ' — Used local fuzzy matcher fallback so you can still review and post.';
+            $decoded = null;
+            $providerUsed = null;
+            $providerErrors = [];
+
+            if ($this->mistral->isConfigured()) {
+                $decoded = $this->mistral->json($userPrompt, $systemPrompt);
+                if (is_array($decoded) && isset($decoded['matches']) && is_array($decoded['matches'])) {
+                    $providerUsed = 'Mistral AI';
+                } else {
+                    $providerErrors[] = $this->mistral->lastError() ?: 'Mistral AI returned an invalid response.';
+                    $decoded = null;
+                }
+            }
+
+            if ($decoded === null && $this->gemini->isConfigured()) {
+                $decoded = $this->gemini->json($userPrompt, $systemPrompt);
+                if (is_array($decoded) && isset($decoded['matches']) && is_array($decoded['matches'])) {
+                    $providerUsed = 'Gemini AI';
+                    if (! empty($providerErrors)) {
+                        $fallbackNotice = implode(' | ', $providerErrors) . ' — Matched using Gemini AI fallback.';
+                    }
+                } else {
+                    $providerErrors[] = $this->gemini->lastError() ?: 'Gemini AI returned an invalid response.';
+                    $decoded = null;
+                }
+            }
+
+            if ($decoded === null) {
+                $errorSummary = ! empty($providerErrors)
+                    ? implode(' | ', $providerErrors)
+                    : 'No AI API key configured.';
+                $fallbackNotice = $errorSummary . ' — Used local fuzzy matcher fallback so you can still review and post.';
 
                 // Deterministic local fuzzy fallback using top candidate similarity scores
                 foreach ($batchPayload as $line) {
@@ -166,10 +188,15 @@ PROMPT;
                         $studentId = null;
                     }
 
+                    $reasonText = trim((string) ($row['reason'] ?? ''));
+                    if ($providerUsed && $reasonText !== '' && ! str_contains($reasonText, $providerUsed)) {
+                        $reasonText = "[{$providerUsed}] {$reasonText}";
+                    }
+
                     $aiByTx[$txId] = [
                         'student_id' => $studentId,
                         'confidence' => max(0, min(100, (int) ($row['confidence'] ?? 0))),
-                        'reason' => trim((string) ($row['reason'] ?? '')),
+                        'reason' => $reasonText,
                     ];
                 }
             }
