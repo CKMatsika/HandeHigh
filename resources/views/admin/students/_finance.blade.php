@@ -115,6 +115,37 @@
         </div>
     </div>
 
+    @php
+        $advancePaymentsList = $payments->filter(fn ($p) => (float) ($p->advance_balance ?? 0) > 0.005)->values();
+        $totalAdvanceAvailable = (float) $advancePaymentsList->sum('advance_balance');
+        $hasUnpaidInvoices = $invoices->contains(fn ($i) => (float) $i->balance > 0.005 && $i->status !== 'cancelled');
+    @endphp
+
+    @if($totalAdvanceAvailable > 0.005)
+        <div class="rounded-2xl border border-amber-500/40 bg-amber-950/25 p-4 flex flex-wrap items-center justify-between gap-3 shadow-md">
+            <div class="flex items-start gap-3">
+                <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/30 text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                </div>
+                <div class="text-xs">
+                    <div class="font-semibold text-amber-200 text-sm">
+                        Unallocated Advance Credit Available: <span class="font-mono text-amber-100">${{ number_format($totalAdvanceAvailable, 2) }}</span>
+                    </div>
+                    <p class="text-amber-200/80 mt-0.5">
+                        @if($hasUnpaidInvoices)
+                            This student has unallocated payment credit parked in Prepaid Fees. Click <strong>Allocate Credit</strong> on any unpaid invoice below to apply it directly (no duplicate cash/bank entry is created).
+                        @else
+                            All current invoices are settled. This advance credit remains safely in Prepaid Fees for future terms.
+                        @endif
+                    </p>
+                </div>
+            </div>
+            <span class="text-[11px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-full px-3 py-1">
+                {{ $advancePaymentsList->count() }} payment(s) with credit
+            </span>
+        </div>
+    @endif
+
     <!-- Section 1: Invoices Register -->
     <div class="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl space-y-4">
         <div class="flex items-center justify-between border-b border-slate-800 pb-4">
@@ -200,7 +231,14 @@
                                    class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 text-[11px] transition">
                                     Print
                                 </a>
-                                @if($inv->balance > 0)
+                                @if($inv->balance > 0 && $inv->status !== 'cancelled')
+                                    @if($totalAdvanceAvailable > 0.005)
+                                        <button type="button"
+                                                onclick="openAllocateCreditModal({{ $inv->id }}, '{{ route('admin.invoices.apply-advance', $inv) }}', '{{ addslashes($inv->number) }}', '{{ addslashes(trim(($inv->academic_year ?? '') . ($inv->term ? ' - ' . $inv->term : ''))) }}', {{ number_format((float) $inv->balance, 2, '.', '') }})"
+                                                class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/40 text-[11px] font-semibold transition">
+                                            Allocate Credit
+                                        </button>
+                                    @endif
                                     <a href="{{ route('admin.payments.create', $inv) }}" 
                                        class="px-2 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/30 text-[11px] font-medium transition">
                                         Pay
@@ -712,4 +750,108 @@
             printWindow.close();
         }, 300);
     }
+
+    let allocateCreditInvoiceBalance = 0;
+
+    function openAllocateCreditModal(invoiceId, actionUrl, invoiceNumber, periodLabel, invoiceBalance) {
+        const form = document.getElementById('allocateCreditForm');
+        const selectEl = document.getElementById('allocate_credit_payment_id');
+        if (!form || !selectEl) return;
+
+        allocateCreditInvoiceBalance = Number(invoiceBalance || 0);
+        form.action = actionUrl;
+        document.getElementById('allocateCreditInvoiceNumber').textContent = invoiceNumber;
+        document.getElementById('allocateCreditInvoicePeriod').textContent = periodLabel || '—';
+        document.getElementById('allocateCreditInvoiceBalance').textContent = '$' + allocateCreditInvoiceBalance.toFixed(2);
+        syncAllocateCreditAmount();
+
+        const modal = document.getElementById('allocateCreditModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }
+
+    function syncAllocateCreditAmount() {
+        const selectEl = document.getElementById('allocate_credit_payment_id');
+        const amountEl = document.getElementById('allocate_credit_amount');
+        if (!selectEl || !amountEl) return;
+
+        const selectedOption = selectEl.options[selectEl.selectedIndex];
+        const available = selectedOption ? Number(selectedOption.getAttribute('data-available') || 0) : 0;
+        const maxApply = Math.max(0, Math.min(available, allocateCreditInvoiceBalance));
+        amountEl.max = maxApply.toFixed(2);
+        amountEl.value = maxApply.toFixed(2);
+    }
+
+    function closeAllocateCreditModal() {
+        const modal = document.getElementById('allocateCreditModal');
+        if (!modal) return;
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
 </script>
+
+@if($totalAdvanceAvailable > 0.005)
+    <div id="allocateCreditModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+        <div class="w-full max-w-md rounded-2xl border border-amber-500/40 bg-slate-900 shadow-2xl overflow-hidden">
+            <form id="allocateCreditForm" method="POST" action="">
+                @csrf
+                <input type="hidden" name="return_to" value="{{ route('admin.students.show', ['student' => $student, 'tab' => 'finance'], false) }}">
+
+                <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+                    <div>
+                        <h3 class="text-sm font-semibold text-slate-100">Allocate Advance Credit to Invoice</h3>
+                        <p class="text-[11px] text-slate-400 mt-0.5">Transfers credit from Prepaid Fees (Dr Prepaid Fees / Cr Fees Receivable).</p>
+                    </div>
+                    <button type="button" onclick="closeAllocateCreditModal()" class="text-slate-400 hover:text-slate-200 text-lg leading-none">&times;</button>
+                </div>
+
+                <div class="p-5 space-y-4 text-xs">
+                    <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
+                        <div class="flex justify-between">
+                            <span class="text-slate-400">Target Invoice:</span>
+                            <span id="allocateCreditInvoiceNumber" class="font-mono font-semibold text-indigo-300">—</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-400">Period:</span>
+                            <span id="allocateCreditInvoicePeriod" class="text-slate-200">—</span>
+                        </div>
+                        <div class="flex justify-between border-t border-slate-800 pt-1.5">
+                            <span class="text-slate-400">Invoice Balance Due:</span>
+                            <span id="allocateCreditInvoiceBalance" class="font-mono font-semibold text-rose-400">$0.00</span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="allocate_credit_payment_id" class="block text-slate-300 font-medium mb-1">Source Payment with Credit</label>
+                        <select id="allocate_credit_payment_id" name="payment_id" required onchange="syncAllocateCreditAmount()"
+                                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100">
+                            @foreach($advancePaymentsList as $advPay)
+                                <option value="{{ $advPay->id }}" data-available="{{ number_format((float) $advPay->advance_balance, 2, '.', '') }}">
+                                    Payment #{{ $advPay->id }} ({{ $advPay->paid_at ? $advPay->paid_at->format('d M Y') : '—' }}{{ $advPay->reference ? ' · ' . $advPay->reference : '' }}) — Available: ${{ number_format((float) $advPay->advance_balance, 2) }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    <div>
+                        <label for="allocate_credit_amount" class="block text-slate-300 font-medium mb-1">Amount to Allocate ($)</label>
+                        <input id="allocate_credit_amount" type="number" step="0.01" min="0.01" name="amount" required
+                               class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-slate-100">
+                        <p class="text-[11px] text-slate-400 mt-1">No new bank or cashbook receipt is created; this reallocates existing credit only.</p>
+                    </div>
+                </div>
+
+                <div class="px-5 py-3 bg-slate-950/60 border-t border-slate-800 flex justify-end gap-2">
+                    <button type="button" onclick="closeAllocateCreditModal()"
+                            class="rounded-full border border-slate-700 bg-slate-800 px-4 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700 transition">
+                        Cancel
+                    </button>
+                    <button type="submit"
+                            class="rounded-full bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition">
+                        Apply Credit to Invoice
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+@endif

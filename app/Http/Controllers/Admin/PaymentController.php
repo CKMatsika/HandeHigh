@@ -427,6 +427,16 @@ class PaymentController extends Controller
             $this->accountingService->postAdvanceAllocation($payment, $invoice, $applyAmount);
         });
 
+        $returnTo = trim((string) $request->input('return_to', ''));
+        if ($returnTo !== '' && str_starts_with($returnTo, '/admin/') && ! str_starts_with($returnTo, '//')) {
+            return redirect($returnTo)
+                ->with('status', sprintf(
+                    'Applied $%s of advance credit to invoice %s successfully.',
+                    number_format($applyAmount, 2),
+                    $invoice->number
+                ));
+        }
+
         return redirect()
             ->route('admin.invoices.show', $invoice)
             ->with('status', 'Advance payment credit applied to invoice successfully.');
