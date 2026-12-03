@@ -2719,6 +2719,8 @@ class InvoiceController extends Controller
         }
 
         $validated = $request->validate([
+            'academic_year' => ['required', 'string', 'max:20'],
+            'term' => ['required', 'string', Rule::in(['Term 1', 'Term 2', 'Term 3'])],
             'issued_at' => ['required', 'date'],
             'due_date' => ['nullable', 'date'],
             'items' => ['required', 'array', 'min:1'],
@@ -2792,6 +2794,8 @@ class InvoiceController extends Controller
                 'paid_amount' => (float) $item->allocations->sum('amount'),
             ])->values()->all();
             $oldTotal = (float) $lockedInvoice->total_amount;
+            $oldAcademicYear = (string) $lockedInvoice->academic_year;
+            $oldTerm = (string) $lockedInvoice->term;
             $delta = $newTotal - $oldTotal;
 
             foreach ($validated['items'] as $itemData) {
@@ -2841,6 +2845,8 @@ class InvoiceController extends Controller
             $newStatus = $newBalance <= 0 ? 'paid' : ($totalPaid > 0 ? 'partial' : 'unpaid');
 
             $lockedInvoice->update([
+                'academic_year' => trim((string) $validated['academic_year']),
+                'term' => $validated['term'],
                 'issued_at' => $validated['issued_at'],
                 'due_date' => $validated['due_date'] ?? null,
                 'total_amount' => $newTotal,
@@ -2920,10 +2926,14 @@ class InvoiceController extends Controller
                 'model_id' => $lockedInvoice->id,
                 'description' => "Updated invoice {$lockedInvoice->number}. Reason: " . ($validated['edit_reason'] ?? 'Invoice details updated.'),
                 'old_values' => [
+                    'academic_year' => $oldAcademicYear,
+                    'term' => $oldTerm,
                     'total_amount' => $oldTotal,
                     'items' => $oldItems,
                 ],
                 'new_values' => [
+                    'academic_year' => $lockedInvoice->academic_year,
+                    'term' => $lockedInvoice->term,
                     'total_amount' => $newTotal,
                     'items' => $newItems,
                     'reason' => $validated['edit_reason'] ?? 'Invoice details updated.',

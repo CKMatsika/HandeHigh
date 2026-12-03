@@ -50,7 +50,19 @@
             @endif
             @method('PUT')
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                    <label class="block text-[11px] font-medium mb-1 text-slate-300" for="academic_year">Academic year</label>
+                    <input id="academic_year" type="text" name="academic_year" value="{{ old('academic_year', $invoice->academic_year) }}" required maxlength="20" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-medium mb-1 text-slate-300" for="term">Term</label>
+                    <select id="term" name="term" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
+                        @foreach(['Term 1', 'Term 2', 'Term 3'] as $termOption)
+                            <option value="{{ $termOption }}" @selected(old('term', $invoice->term) === $termOption)>{{ $termOption }}</option>
+                        @endforeach
+                    </select>
+                </div>
                 <div>
                     <label class="block text-[11px] font-medium mb-1 text-slate-300" for="issued_at">Issued date</label>
                     <input id="issued_at" type="date" name="issued_at" value="{{ old('issued_at', $invoice->issued_at?->format('Y-m-d')) }}" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs">
