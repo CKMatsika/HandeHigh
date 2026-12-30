@@ -45,6 +45,23 @@ class StudentClassMappingService
             return true;
         })->values();
 
+        // If bare stream name like "West" was passed with grade "Form 1", also try canonical full name "Form 1 West"
+        if ($classes->isEmpty() && filled($grade)) {
+            $canonicalFull = $this->canonicalFullClassName($grade, $className);
+            if ($canonicalFull && mb_strtolower($canonicalFull) !== $normalizedName) {
+                $fullLower = mb_strtolower($canonicalFull);
+                $classes = $this->schoolClassesCache[$schoolId]->filter(function (SchoolClass $class) use ($fullLower, $academicYear) {
+                    if (mb_strtolower(trim((string) $class->name)) !== $fullLower) {
+                        return false;
+                    }
+                    if ($academicYear !== null && $academicYear !== '') {
+                        return (string) $class->academic_year === (string) $academicYear || $class->academic_year === null;
+                    }
+                    return true;
+                })->values();
+            }
+        }
+
         if ($classes->isEmpty()) {
             return $this->resolvedClassCache[$cacheKey] = null;
         }
@@ -115,10 +132,10 @@ class StudentClassMappingService
 
         $cleaned = trim((string) $raw);
 
-        if (preg_match('/^(?:lower\s*6|l6|5\s*lower\s*6)/i', $cleaned)) {
+        if (preg_match('/^(?:lowers?\s*6|l6|5\s*lowers?\s*6)/i', $cleaned)) {
             return 'Lower 6';
         }
-        if (preg_match('/^(?:upper\s*6|u6|6\s*upper\s*6)/i', $cleaned)) {
+        if (preg_match('/^(?:uppers?\s*6|u6|6\s*uppers?\s*6)/i', $cleaned)) {
             return 'Upper 6';
         }
         if (preg_match('/^(?:form|grade)\s*(\d+)\b/i', $cleaned, $m)) {
@@ -137,6 +154,88 @@ class StudentClassMappingService
         }
 
         return $cleaned;
+    }
+
+    /**
+     * Extract the canonical stream/major from any class name or stream string.
+     * Examples:
+     *  - "Form 1 West" / "1 West" / "West" -> "West"
+     *  - "Lowers 6 Sciences" / "Lower 6 Science" / "Sciences" -> "Sciences"
+     *  - "Upper 6 Commercial" / "Commercials" -> "Commercials"
+     *  - "Lower 6 Arts" / "Arts" -> "Arts"
+     */
+    public function canonicalStreamName(?string $raw): ?string
+    {
+        if (blank($raw)) {
+            return null;
+        }
+
+        $cleaned = preg_replace('/\s+/', ' ', trim((string) $raw));
+        // Strip leading form/grade/level prefixes like "Form 1 ", "Grade 2 ", "5 Lower 6 ", "Lowers 6 ", "Upper 6 ", "1 "
+        $stripped = preg_replace('/^(?:(?:5\s+)?lowers?\s*6|(?:6\s+)?uppers?\s*6|(?:form|grade)\s*\d+|\d+)\s*[-:\/]?\s*/i', '', $cleaned);
+        $stripped = trim((string) $stripped);
+
+        if ($stripped === '') {
+            return null;
+        }
+
+        $lower = mb_strtolower($stripped, 'UTF-8');
+
+        return match (true) {
+            in_array($lower, ['north', 'n'], true) => 'North',
+            in_array($lower, ['east', 'e'], true) => 'East',
+            in_array($lower, ['south', 's'], true) => 'South',
+            in_array($lower, ['west', 'w'], true) => 'West',
+            in_array($lower, ['arts', 'art'], true) => 'Arts',
+            in_array($lower, ['commercials', 'commercial', 'comm', 'commerce'], true) => 'Commercials',
+            in_array($lower, ['sciences', 'science', 'sci'], true) => 'Sciences',
+            default => $stripped,
+        };
+    }
+
+    /**
+     * Build SQL exact and suffix LIKE patterns for matching a canonical stream across both
+     * bare ("West", "Sciences") and full ("Form 1 West", "Lowers 6 Sciences") stored values.
+     */
+    public function streamMatchVariants(string $stream): array
+    {
+        $canonical = $this->canonicalStreamName($stream) ?? trim($stream);
+        $lower = mb_strtolower($canonical, 'UTF-8');
+
+        $exact = match ($lower) {
+            'north' => ['North', 'north'],
+            'east' => ['East', 'east'],
+            'south' => ['South', 'south'],
+            'west' => ['West', 'west'],
+            'arts' => ['Arts', 'Art', 'arts', 'art'],
+            'commercials' => ['Commercials', 'Commercial', 'Commerce', 'commercials', 'commercial'],
+            'sciences' => ['Sciences', 'Science', 'sciences', 'science'],
+            default => [$canonical, trim($stream)],
+        };
+
+        $exact = array_values(array_unique(array_filter($exact, fn ($v) => $v !== '')));
+        $likes = array_values(array_unique(array_map(fn ($v) => '% ' . $v, $exact)));
+
+        return [
+            'canonical' => $canonical,
+            'exact' => $exact,
+            'likes' => $likes,
+        ];
+    }
+
+    /**
+     * Build the standardized full class name ("Form 1 West", "Lower 6 Sciences") from a grade + stream/class.
+     */
+    public function canonicalFullClassName(?string $grade, ?string $streamOrClass): ?string
+    {
+        $displayGrade = $this->canonicalDisplayGrade($grade);
+        $stream = $this->canonicalStreamName($streamOrClass);
+
+        if ($displayGrade && $stream) {
+            return $displayGrade . ' ' . $stream;
+        }
+
+        return $streamOrClass ? trim($streamOrClass) : null;
     }
 
     public function gradeAliasesForSchool(int $schoolId, ?string $grade): array

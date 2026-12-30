@@ -146,29 +146,43 @@ class StudentController extends Controller
         }
 
         if ($request->filled('stream') || $request->filled('class_name')) {
-            $stream = trim((string) ($request->input('stream') ?: $request->input('class_name')));
+            $rawStream = trim((string) ($request->input('stream') ?: $request->input('class_name')));
+            $streamVariants = $classMapping->streamMatchVariants($rawStream);
+            $exactNames = array_values(array_unique(array_merge([$rawStream], $streamVariants['exact'])));
+            $likeSuffixes = $streamVariants['likes'];
 
             // Match ONLY each student's single latest active enrollment display class (COALESCE(c.name, e.class_name))
+            // Matches both bare ("West", "Sciences") and full ("Form 1 West", "Lowers 6 Sciences") seamlessly
             $enrolledStreamStudentIds = empty($latestActiveEnrollmentIds)
                 ? []
                 : DB::table('enrollments as e')
                     ->leftJoin('classes as c', 'c.id', '=', 'e.class_id')
                     ->whereIn('e.id', $latestActiveEnrollmentIds)
-                    ->where(DB::raw('COALESCE(c.name, e.class_name)'), $stream)
+                    ->where(function ($sq) use ($exactNames, $likeSuffixes) {
+                        $sq->whereIn(DB::raw('COALESCE(c.name, e.class_name)'), $exactNames);
+                        foreach ($likeSuffixes as $like) {
+                            $sq->orWhere(DB::raw('COALESCE(c.name, e.class_name)'), 'like', $like);
+                        }
+                    })
                     ->pluck('e.student_id')
                     ->all();
 
-            $query->where(function ($q) use ($enrolledStreamStudentIds, $activeEnrolledStudentIds, $stream) {
+            $query->where(function ($q) use ($enrolledStreamStudentIds, $activeEnrolledStudentIds, $exactNames, $likeSuffixes) {
                 if (! empty($enrolledStreamStudentIds)) {
                     $q->whereIn('students.id', $enrolledStreamStudentIds);
                 }
 
                 // Fallback to student profile class_name ONLY for students without any active enrollment
-                $q->orWhere(function ($profileQ) use ($activeEnrolledStudentIds, $stream) {
+                $q->orWhere(function ($profileQ) use ($activeEnrolledStudentIds, $exactNames, $likeSuffixes) {
                     if (! empty($activeEnrolledStudentIds)) {
                         $profileQ->whereNotIn('students.id', $activeEnrolledStudentIds);
                     }
-                    $profileQ->where('students.class_name', $stream);
+                    $profileQ->where(function ($matchQ) use ($exactNames, $likeSuffixes) {
+                        $matchQ->whereIn('students.class_name', $exactNames);
+                        foreach ($likeSuffixes as $like) {
+                            $matchQ->orWhere('students.class_name', 'like', $like);
+                        }
+                    });
                 });
             });
         }
@@ -219,17 +233,27 @@ class StudentController extends Controller
             ->sortBy(fn ($g) => sprintf('%02d_%s', $gradeOrder[$g] ?? 99, $g))
             ->values();
 
+        $streamOrder = [
+            'North' => 1, 'East' => 2, 'South' => 3, 'West' => 4,
+            'Arts' => 5, 'Commercials' => 6, 'Sciences' => 7,
+        ];
+
         $classOptions = SchoolClass::where('school_id', $school->id)->whereNotNull('name')->distinct()->pluck('name')
             ->merge(Student::where('school_id', $school->id)->where('status', '!=', 'archived')->whereNotNull('class_name')->where('class_name', '!=', '')->distinct()->pluck('class_name'))
-            ->map(fn ($c) => trim((string) $c))
+            ->merge(Enrollment::where('school_id', $school->id)->where('status', 'active')->whereNotNull('class_name')->where('class_name', '!=', '')->distinct()->pluck('class_name'))
+            ->map(fn ($c) => $classMapping->canonicalStreamName($c))
             ->filter()
             ->unique()
-            ->sort()
+            ->sortBy(fn ($s) => sprintf('%02d_%s', $streamOrder[$s] ?? 99, $s))
             ->values();
+
+        $selectedStream = ($request->filled('class_name') || $request->filled('stream'))
+            ? ($classMapping->canonicalStreamName($request->input('class_name') ?: $request->input('stream')) ?? trim((string) ($request->input('class_name') ?: $request->input('stream'))))
+            : '';
 
         $students = $query->latest()->paginate(20)->appends($request->query());
 
-        return view('admin.students.index', compact('school', 'students', 'gradeOptions', 'classOptions'));
+        return view('admin.students.index', compact('school', 'students', 'gradeOptions', 'classOptions', 'selectedStream'));
     }
 
     public function show(Student $student)

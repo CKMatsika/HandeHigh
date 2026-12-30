@@ -7,6 +7,7 @@
             <p class="text-xs text-slate-400 mt-1">Manage classes by grade and academic year.</p>
         </div>
         <div class="flex flex-wrap gap-2">
+            <a href="{{ route('admin.classes.standardize') }}" class="inline-flex items-center rounded-full border border-slate-700 bg-slate-800 px-4 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition">Standardize Class Names</a>
             <a href="{{ route('admin.classes.create') }}" class="inline-flex items-center rounded-full bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-600 transition">Add Class</a>
         </div>
     </div>

@@ -324,6 +324,8 @@ Route::middleware(['auth'])->group(function () {
                 Route::get('/clearance/{clearance}/certificate', [YearEndProcessController::class, 'printCertificate'])->name('clearance.certificate');
             });
 
+            Route::get('classes/standardize', [SchoolClassController::class, 'previewStandardize'])->name('classes.standardize');
+            Route::post('classes/standardize', [SchoolClassController::class, 'applyStandardize'])->name('classes.standardize.apply');
             Route::resource('classes', SchoolClassController::class)
                 ->middlewareFor('show', 'can:view,class')
                 ->middlewareFor(['edit', 'update'], 'can:update,class')

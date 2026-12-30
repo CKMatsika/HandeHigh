@@ -52,12 +52,12 @@
                     @endforeach
                 </select>
             </div>
-            <div class="min-w-[160px]">
-                <label class="text-xs text-slate-400 mb-1 block">Class / Stream</label>
+            <div class="min-w-[155px]">
+                <label class="text-xs text-slate-400 mb-1 block">Stream / Major</label>
                 <select name="class_name" class="w-full rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm">
-                    <option value="">All Classes</option>
+                    <option value="">All Streams</option>
                     @foreach(($classOptions ?? collect()) as $c)
-                        <option value="{{ $c }}" {{ request('class_name') == $c ? 'selected' : '' }}>{{ $c }}</option>
+                        <option value="{{ $c }}" {{ ($selectedStream ?? request('class_name')) == $c ? 'selected' : '' }}>{{ $c }}</option>
                     @endforeach
                 </select>
             </div>
