@@ -52,10 +52,23 @@ Route::get('/login', [LoginController::class, 'showLoginForm'])->name('login');
 Route::post('/login', [LoginController::class, 'login']);
 Route::post('/logout', [LoginController::class, 'logout'])->name('logout');
 
+// Public Mobile App Install & Welcome Hubs (QR Code destinations)
+Route::get('/app/parent', [\App\Http\Controllers\MobileAppController::class, 'parentHub'])->name('app.parent');
+Route::get('/app/teacher', [\App\Http\Controllers\MobileAppController::class, 'teacherHub'])->name('app.teacher');
+
+// Parent First-Time Activation (Registered Mobile Number + Child's Surname -> Create Password)
+Route::get('/parent/activate', [\App\Http\Controllers\Auth\ParentActivationController::class, 'showForm'])->name('parent.activate');
+Route::post('/parent/activate/verify', [\App\Http\Controllers\Auth\ParentActivationController::class, 'verify'])->name('parent.activate.verify');
+Route::post('/parent/activate/complete', [\App\Http\Controllers\Auth\ParentActivationController::class, 'complete'])->name('parent.activate.complete');
+Route::post('/parent/activate/reset', [\App\Http\Controllers\Auth\ParentActivationController::class, 'resetStep'])->name('parent.activate.reset');
+
 // Dedicated school logo streaming endpoint (accessible for branding, document printing, parent receipts)
 Route::get('/schools/{school}/logo', [SchoolProfileController::class, 'streamLogo'])->name('schools.logo');
 
 Route::middleware(['auth'])->group(function () {
+    Route::get('/password/first-login', [\App\Http\Controllers\Auth\FirstLoginPasswordController::class, 'show'])->name('password.first-login');
+    Route::post('/password/first-login', [\App\Http\Controllers\Auth\FirstLoginPasswordController::class, 'update'])->name('password.first-login.update');
+
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard')->middleware('tenant');
 
     Route::middleware(['tenant'])->prefix('admin/student-reconciliation')->name('admin.student-reconciliation.')->group(function () {
@@ -158,6 +171,8 @@ Route::middleware(['auth'])->group(function () {
         ->name('admin.')
         ->group(function () {
             Route::get('quick-search', [\App\Http\Controllers\Admin\QuickSearchController::class, 'search'])->name('quick-search');
+            Route::get('app-access', [\App\Http\Controllers\Admin\AppAccessController::class, 'index'])->name('app-access.index');
+            Route::post('app-access/guardians/{guardian}/reset', [\App\Http\Controllers\Admin\AppAccessController::class, 'resetGuardianAccess'])->name('app-access.guardian-reset');
             Route::get('finance/health-check', [\App\Http\Controllers\Admin\FinanceHealthController::class, 'index'])->name('finance.health-check');
             Route::post('finance/health-check/recalculate-balances', [\App\Http\Controllers\Admin\FinanceHealthController::class, 'recalculateInvoiceBalances'])->name('finance.health-check.recalculate');
             // School Profile, Identity & Branding Management

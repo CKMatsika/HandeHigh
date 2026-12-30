@@ -109,6 +109,7 @@ class TeacherController extends Controller
                 'address' => $validated['address'] ?? null,
                 'school_id' => $school->id,
                 'password' => Hash::make($validated['password']),
+                'must_change_password' => true,
                 'is_active' => true,
                 'email_verified_at' => now(),
             ]);
@@ -264,6 +265,7 @@ class TeacherController extends Controller
 
                 if (!empty($validated['password'])) {
                     $teacher->user->password = Hash::make($validated['password']);
+                    $teacher->user->must_change_password = true;
                     $teacher->user->save();
                 }
             }
@@ -544,6 +546,7 @@ class TeacherController extends Controller
                 'address' => $teacher->address,
                 'school_id' => $school->id,
                 'password' => Hash::make('password123'),
+                'must_change_password' => true,
                 'is_active' => true,
                 'email_verified_at' => now(),
             ]);

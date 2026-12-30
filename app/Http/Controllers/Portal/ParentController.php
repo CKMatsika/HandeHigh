@@ -30,11 +30,25 @@ class ParentController extends Controller
         $communications = collect();
         
         if ($user->hasRole('parent')) {
-            $guardian = $school->guardians()->where('user_id', $user->id)->first();
+            $guardians = $school->guardians()->where('user_id', $user->id)->get();
+            $guardian = $guardians->first();
             if (! $guardian) {
                 abort(403);
             }
-            $students = $guardian->students()->with(['enrollments.class', 'invoices', 'results'])->get();
+            $guardianIds = $guardians->pluck('id')->all();
+            $pivotStudentIds = \Illuminate\Support\Facades\DB::table('guardian_student')
+                ->whereIn('guardian_id', $guardianIds)
+                ->pluck('student_id')
+                ->all();
+            $students = Student::where('school_id', $school->id)
+                ->where(function ($q) use ($guardianIds, $pivotStudentIds) {
+                    $q->whereIn('guardian_id', $guardianIds);
+                    if (! empty($pivotStudentIds)) {
+                        $q->orWhereIn('id', $pivotStudentIds);
+                    }
+                })
+                ->with(['enrollments.class', 'invoices', 'results'])
+                ->get();
             
             // Get all invoices for guardian's children
             $studentIds = $students->pluck('id');

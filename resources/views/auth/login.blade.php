@@ -64,6 +64,12 @@
                     <p class="mt-1 text-xs text-slate-400">Centralized academics, finance, and administration.</p>
                 </div>
 
+                @if (session('status'))
+                    <div class="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+                        {{ session('status') }}
+                    </div>
+                @endif
+
                 @if ($errors->any())
                     <div class="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-100">
                         <ul class="list-disc ml-4 space-y-1">
@@ -77,8 +83,8 @@
                 <form method="POST" action="{{ url('/login') }}" class="space-y-4">
                     @csrf
                     <div class="space-y-1">
-                        <label class="block text-xs font-medium text-slate-200" for="email">Email</label>
-                        <input id="email" type="email" name="email" value="{{ old('email') }}" required autofocus class="w-full rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                        <label class="block text-xs font-medium text-slate-200" for="email">Email or Mobile Number</label>
+                        <input id="email" type="text" name="email" value="{{ old('email') }}" placeholder="name@school.ac.zw or 077 123 4567" required autofocus class="w-full rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
                     </div>
 
                     <div class="space-y-1">
@@ -96,11 +102,14 @@
                     <button type="submit" class="inline-flex w-full items-center justify-center rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white shadow-sm shadow-indigo-500/40 hover:bg-indigo-600 transition">
                         Log in
                     </button>
-
-                    <p class="mt-3 text-[11px] text-slate-400 text-center">
-                        Demo admin: <span class="font-mono">admin@mainschool.test</span> / <span class="font-mono">password</span>
-                    </p>
                 </form>
+
+                <div class="mt-5 pt-4 border-t border-slate-800 space-y-2 text-center">
+                    <p class="text-[11px] text-slate-400">Parent / Guardian logging in for the first time?</p>
+                    <a href="{{ route('parent.activate') }}" class="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-4 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800 transition">
+                        Activate Parent Account with Mobile Number →
+                    </a>
+                </div>
             </div>
         </div>
         <script>

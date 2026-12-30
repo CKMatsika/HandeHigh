@@ -25,9 +25,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'tenant' => \App\Http\Middleware\ResolveTenant::class,
         ]);
         
-        // Register currency middleware globally for web routes
+        // Register currency & first-login password change middleware globally for web routes
         $middleware->web(append: [
             \App\Http\Middleware\CurrencyMiddleware::class,
+            \App\Http\Middleware\EnsurePasswordChanged::class,
         ]);
 
         $middleware->appendToPriorityList(

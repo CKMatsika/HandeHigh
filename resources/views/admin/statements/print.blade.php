@@ -98,9 +98,39 @@
             </table>
         </div>
 
+        <div class="mt-5 flex items-center gap-4 rounded-xl border border-slate-800 bg-slate-950/40 px-4 py-3 text-xs">
+            <div id="statementParentQr" data-qr-url="{{ route('app.parent') }}" class="w-20 h-20 rounded-lg bg-white p-1.5 shrink-0 flex items-center justify-center"></div>
+            <div class="space-y-1">
+                <div class="font-semibold text-slate-100">Install the {{ $school?->display_name ?: ($school?->name ?? 'Hande High School') }} Parent App</div>
+                <p class="text-[11px] text-slate-400">
+                    Scan this QR code with your smartphone camera to install the Parent App. First-time parents can activate using their <strong>registered mobile number</strong> and their <strong>child's surname</strong> to view live fees, statements, and results.
+                </p>
+                <div class="text-[10px] font-mono text-slate-400">{{ route('app.parent') }}</div>
+            </div>
+        </div>
+
         <x-documents.school-footer 
             :school="$school ?? null"
             :showBanking="true"
         />
     </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            var box = document.getElementById('statementParentQr');
+            if (!box) return;
+            var url = box.getAttribute('data-qr-url');
+            if (typeof qrcode === 'function') {
+                var qr = qrcode(0, 'M');
+                qr.addData(url);
+                qr.make();
+                box.innerHTML = qr.createSvgTag({ scalable: true, margin: 1 });
+                var svg = box.querySelector('svg');
+                if (svg) { svg.style.width = '100%'; svg.style.height = '100%'; }
+            } else {
+                box.innerHTML = '<img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&margin=4&data=' + encodeURIComponent(url) + '" alt="Parent App QR" class="w-full h-full object-contain">';
+            }
+        });
+    </script>
 @endsection

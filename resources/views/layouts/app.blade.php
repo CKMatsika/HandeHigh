@@ -290,6 +290,10 @@
                                     <x-nav-icon name="arrows" class="text-cyan-400" />
                                     <span>Year-End Processes</span>
                                 </a>
+                                <a href="{{ route('admin.app-access.index') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.app-access.*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
+                                    <x-nav-icon name="users" class="text-emerald-400" />
+                                    <span>Parent &amp; Teacher App (QR)</span>
+                                </a>
                             </div>
                         </div>
 
