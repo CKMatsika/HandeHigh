@@ -58,12 +58,12 @@ class DashboardController extends Controller
         ];
 
         if ($school) {
-            // Student stats (for admin/teacher views)
+            // Student stats (single source of truth: Student::operationalActive)
             if ($user->hasAnyRole(['super-admin', 'school-admin', 'teacher'])) {
-                $data['total_students'] = Student::where('school_id', $school->id)->count();
-                $data['active_students'] = Student::where('school_id', $school->id)
-                    ->where('status', 'active')
-                    ->count();
+                $operationalActive = Student::operationalActive($school->id)->count();
+                $data['total_students'] = $operationalActive;
+                $data['active_students'] = $operationalActive;
+                $data['holding_students'] = Student::inHolding($school->id)->count();
             }
 
             // Financial stats (for admin/accountant views)

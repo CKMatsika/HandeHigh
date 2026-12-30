@@ -29,7 +29,7 @@
             <div class="rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-4 flex flex-col justify-between">
                 <div>
                     <div class="text-[11px] uppercase tracking-[0.18em] text-slate-400 mb-2">Environment</div>
-                    <p class="text-sm text-slate-200">SQLite · Laravel 12</p>
+                    <p class="text-sm text-slate-200">{{ strtoupper(config('database.default')) }} · Laravel {{ app()->version() }}</p>
                     <p class="mt-1 text-xs text-slate-400">Ready for multi-tenant academic & finance automation.</p>
                 </div>
             </div>
@@ -38,16 +38,24 @@
         <!-- Student Statistics -->
         @if(isset($total_students))
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <a href="{{ route('admin.enrollments.index') }}" class="group rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-4 block transition-all duration-200 hover:border-blue-500 hover:bg-slate-800 hover:shadow-lg hover:shadow-blue-500/10">
+                <a href="{{ route('admin.students.index') }}" class="group rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-4 block transition-all duration-200 hover:border-blue-500 hover:bg-slate-800 hover:shadow-lg hover:shadow-blue-500/10">
                     <div class="text-[11px] uppercase tracking-[0.18em] text-slate-400 mb-2">Students Overview</div>
-                    <div class="text-2xl font-bold text-slate-50 group-hover:text-blue-400 transition-colors">{{ $total_students }}</div>
-                    <p class="mt-1 text-xs text-slate-400">Total enrolled students</p>
-                    <div class="mt-3 flex items-center gap-2">
-                        <div class="w-2 h-2 bg-emerald-500 rounded-full"></div>
-                        <span class="text-xs text-slate-400">{{ $active_students }} active</span>
+                    <div class="text-2xl font-bold text-slate-50 group-hover:text-blue-400 transition-colors">{{ number_format($total_students) }}</div>
+                    <p class="mt-1 text-xs text-slate-400">Active students (Student Management)</p>
+                    <div class="mt-3 flex flex-wrap items-center gap-3">
+                        <span class="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                            <span class="w-2 h-2 bg-emerald-500 rounded-full"></span>
+                            {{ number_format($active_students) }} active
+                        </span>
+                        @if(($holding_students ?? 0) > 0)
+                            <span class="inline-flex items-center gap-1.5 text-xs text-amber-400">
+                                <span class="w-2 h-2 bg-amber-500 rounded-full"></span>
+                                {{ number_format($holding_students) }} in Holding Area
+                            </span>
+                        @endif
                     </div>
                     <div class="mt-2 text-xs text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity">
-                        → Click to view enrollments
+                        → Click to view Student Management
                     </div>
                 </a>
                 
