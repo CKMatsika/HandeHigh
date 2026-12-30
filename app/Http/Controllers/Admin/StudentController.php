@@ -87,9 +87,9 @@ class StudentController extends Controller
                 ?? $classMapping->canonicalGrade($school->id, $rawGradeInput, $rawGradeInput, (string) now()->year)
                 ?? $rawGradeInput;
             $gradeAliases = $classMapping->gradeAliases($grade);
-            $classAliases = $classMapping->gradeAliasesForSchool($school->id, $grade);
 
-            // Prefix patterns like "Form 1 %" or "Lower 6 %" so stream-qualified values always match
+            // Prefix patterns like "Form 1 %" or "Lower 6 %" so stream-qualified values match
+            // WITHOUT ever matching bare stream names ("South", "West", etc.) from other forms!
             $likePrefixes = [];
             if (preg_match('/^Form\s+(\d+)$/i', $grade, $gm)) {
                 $likePrefixes[] = 'Form ' . $gm[1] . ' %';
@@ -106,15 +106,14 @@ class StudentController extends Controller
                 $likePrefixes[] = 'Form 6 %';
             }
 
-            // Match ONLY each student's single latest active enrollment (using authoritative class grade/name when linked)
+            // Match ONLY each student's single latest active enrollment by grade (or explicitly form-prefixed class name)
             $enrolledMatchStudentIds = empty($latestActiveEnrollmentIds)
                 ? []
                 : DB::table('enrollments as e')
                     ->leftJoin('classes as c', 'c.id', '=', 'e.class_id')
                     ->whereIn('e.id', $latestActiveEnrollmentIds)
-                    ->where(function ($eq) use ($gradeAliases, $classAliases, $likePrefixes) {
-                        $eq->whereIn(DB::raw('COALESCE(c.grade, e.grade)'), $gradeAliases)
-                            ->orWhereIn(DB::raw('COALESCE(c.name, e.class_name)'), $classAliases);
+                    ->where(function ($eq) use ($gradeAliases, $likePrefixes) {
+                        $eq->whereIn(DB::raw('COALESCE(c.grade, e.grade)'), $gradeAliases);
                         foreach ($likePrefixes as $pfx) {
                             $eq->orWhere(DB::raw('COALESCE(c.grade, e.grade)'), 'like', $pfx)
                                 ->orWhere(DB::raw('COALESCE(c.name, e.class_name)'), 'like', $pfx);
@@ -123,19 +122,18 @@ class StudentController extends Controller
                     ->pluck('e.student_id')
                     ->all();
 
-            $query->where(function ($q) use ($enrolledMatchStudentIds, $activeEnrolledStudentIds, $gradeAliases, $classAliases, $likePrefixes) {
+            $query->where(function ($q) use ($enrolledMatchStudentIds, $activeEnrolledStudentIds, $gradeAliases, $likePrefixes) {
                 if (! empty($enrolledMatchStudentIds)) {
                     $q->whereIn('students.id', $enrolledMatchStudentIds);
                 }
 
-                // Fallback to student profile grade/class_name ONLY for students without any active enrollment
-                $q->orWhere(function ($profileQ) use ($activeEnrolledStudentIds, $gradeAliases, $classAliases, $likePrefixes) {
+                // Fallback to student profile grade (or form-prefixed class_name) ONLY for students without any active enrollment
+                $q->orWhere(function ($profileQ) use ($activeEnrolledStudentIds, $gradeAliases, $likePrefixes) {
                     if (! empty($activeEnrolledStudentIds)) {
                         $profileQ->whereNotIn('students.id', $activeEnrolledStudentIds);
                     }
-                    $profileQ->where(function ($matchQ) use ($gradeAliases, $classAliases, $likePrefixes) {
-                        $matchQ->whereIn('students.grade', $gradeAliases)
-                            ->orWhereIn('students.class_name', $classAliases);
+                    $profileQ->where(function ($matchQ) use ($gradeAliases, $likePrefixes) {
+                        $matchQ->whereIn('students.grade', $gradeAliases);
                         foreach ($likePrefixes as $pfx) {
                             $matchQ->orWhere('students.grade', 'like', $pfx)
                                 ->orWhere('students.class_name', 'like', $pfx);
