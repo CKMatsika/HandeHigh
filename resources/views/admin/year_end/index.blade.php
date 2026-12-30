@@ -120,10 +120,23 @@
                     Summary: {{ $activeDraft->summary['total_students'] ?? 0 }} total students ({{ $activeDraft->summary['promotions_count'] ?? 0 }} promotions, {{ $activeDraft->summary['clearance_count'] ?? 0 }} moving to clearance)
                 </p>
             </div>
-            <div class="flex items-center gap-2 z-10">
+            <div class="flex flex-wrap items-center gap-2 z-10">
                 <a href="{{ route('admin.year-end.draft', $activeDraft) }}" class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition shadow-md">
                     Review & Customize Draft →
                 </a>
+                <form method="POST" action="{{ route('admin.year-end.draft.regenerate', $activeDraft) }}" onsubmit="return confirm('Refresh this draft from live student, class, and finance records? Any manual overrides inside this draft will be reset.');">
+                    @csrf
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition">
+                        Refresh Draft
+                    </button>
+                </form>
+                <form method="POST" action="{{ route('admin.year-end.draft.destroy', $activeDraft) }}" onsubmit="return confirm('Delete this draft batch? No student or accounting records will be affected, and you can start a fresh rollover anytime.');">
+                    @csrf
+                    @method('DELETE')
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 border border-rose-700/60 text-xs font-semibold transition">
+                        Delete Draft
+                    </button>
+                </form>
             </div>
         </div>
     @endif
@@ -194,9 +207,20 @@
                                 @endif
                             </td>
                             <td class="px-3 py-2.5 text-right">
-                                <a href="{{ route('admin.year-end.draft', $proc) }}" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition">
-                                    {{ $proc->status === 'draft' ? 'Review & Execute' : 'View Details' }}
-                                </a>
+                                <div class="inline-flex items-center gap-1.5">
+                                    <a href="{{ route('admin.year-end.draft', $proc) }}" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition">
+                                        {{ $proc->status === 'draft' ? 'Review & Execute' : 'View Details' }}
+                                    </a>
+                                    @if($proc->status !== 'executed')
+                                        <form method="POST" action="{{ route('admin.year-end.draft.destroy', $proc) }}" onsubmit="return confirm('Delete batch #{{ str_pad($proc->id, 4, '0', STR_PAD_LEFT) }}? No student or accounting records were changed by this draft.');">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 border border-rose-700/50 text-[11px] font-medium transition">
+                                                Delete
+                                            </button>
+                                        </form>
+                                    @endif
+                                </div>
                             </td>
                         </tr>
                     @empty

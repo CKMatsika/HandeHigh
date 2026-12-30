@@ -223,6 +223,74 @@ class YearEndProcessController extends Controller
     }
 
     /**
+     * Regenerate an existing draft fresh from current live student/class/finance records.
+     */
+    public function regenerateDraft(Request $request, YearEndProcess $process)
+    {
+        $user = Auth::user();
+        $school = $user->school;
+        if (! $school || $process->school_id !== $school->id) {
+            abort(403);
+        }
+        if ($process->status !== 'draft') {
+            return back()->with('error', 'Only draft batches can be regenerated.');
+        }
+
+        $refreshed = $this->yearEndService->generateTransitionDraft(
+            $school,
+            $process->source_academic_year,
+            $process->target_academic_year,
+            $user
+        );
+
+        return redirect()->route('admin.year-end.draft', $refreshed)
+            ->with('success', "Draft #{$refreshed->id} ({$refreshed->source_academic_year} → {$refreshed->target_academic_year}) refreshed from live student and finance records.");
+    }
+
+    /**
+     * Delete a draft (or cancelled) Year-End Transition batch so admin can start over cleanly.
+     * Executed historical batches are protected and cannot be deleted.
+     */
+    public function destroyDraft(Request $request, YearEndProcess $process)
+    {
+        $user = Auth::user();
+        $school = $user->school;
+        if (! $school || $process->school_id !== $school->id) {
+            abort(403);
+        }
+        if ($process->status === 'executed') {
+            return back()->with('error', 'Executed transition batches are preserved for audit history and cannot be deleted.');
+        }
+
+        $label = '#' . str_pad((string) $process->id, 4, '0', STR_PAD_LEFT) . " ({$process->source_academic_year} → {$process->target_academic_year})";
+
+        DB::transaction(function () use ($process, $school, $user, $request, $label) {
+            \App\Models\AuditLog::create([
+                'school_id' => $school->id,
+                'user_id' => $user->id,
+                'action' => 'year_end_draft_deleted',
+                'model_type' => YearEndProcess::class,
+                'model_id' => $process->id,
+                'module' => 'academics',
+                'old_values' => [
+                    'source_academic_year' => $process->source_academic_year,
+                    'target_academic_year' => $process->target_academic_year,
+                    'status' => $process->status,
+                    'summary' => $process->summary,
+                ],
+                'description' => "Deleted Year-End Transition draft batch {$label}. No student or financial records were affected.",
+                'ip_address' => $request->ip(),
+                'user_agent' => substr((string) $request->userAgent(), 0, 255),
+            ]);
+
+            $process->delete();
+        });
+
+        return redirect()->route('admin.year-end.index')
+            ->with('success', "Draft batch {$label} deleted. No student or accounting records were changed—you can generate a fresh rollover batch whenever ready.");
+    }
+
+    /**
      * Approve and execute Year-End Transition Draft.
      */
     public function approveAndExecute(Request $request, YearEndProcess $process)

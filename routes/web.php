@@ -289,6 +289,8 @@ Route::middleware(['auth'])->group(function () {
                 Route::post('/draft', [YearEndProcessController::class, 'createDraft'])->name('draft.create');
                 Route::get('/draft/{process}', [YearEndProcessController::class, 'showDraft'])->name('draft');
                 Route::post('/draft/{process}/update-student', [YearEndProcessController::class, 'updateDraftStudent'])->name('draft.update-student');
+                Route::post('/draft/{process}/regenerate', [YearEndProcessController::class, 'regenerateDraft'])->name('draft.regenerate');
+                Route::delete('/draft/{process}', [YearEndProcessController::class, 'destroyDraft'])->name('draft.destroy');
                 Route::post('/draft/{process}/execute', [YearEndProcessController::class, 'approveAndExecute'])->name('draft.execute');
 
                 // Clearance Hub

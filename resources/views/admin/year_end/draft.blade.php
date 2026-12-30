@@ -25,11 +25,24 @@
                 @endif
             </h1>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
             <a href="{{ route('admin.year-end.index') }}" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition">
                 ← Back to Dashboard
             </a>
             @if($process->status === 'draft')
+                <form method="POST" action="{{ route('admin.year-end.draft.regenerate', $process) }}" onsubmit="return confirm('Refresh this draft from live student, class, and finance records? Any manual overrides inside this draft will be reset.');">
+                    @csrf
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition">
+                        Refresh Draft
+                    </button>
+                </form>
+                <form method="POST" action="{{ route('admin.year-end.draft.destroy', $process) }}" onsubmit="return confirm('Delete this draft batch? No student or accounting records will be affected.');">
+                    @csrf
+                    @method('DELETE')
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 border border-rose-700/60 text-xs font-semibold transition">
+                        Delete Draft
+                    </button>
+                </form>
                 <button type="button" 
                         onclick="document.getElementById('approveExecuteModal').classList.remove('hidden')"
                         class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg shadow-emerald-600/30">
