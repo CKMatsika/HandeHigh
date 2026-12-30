@@ -5,7 +5,14 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
-        <title>{{ config('app.name', 'School ERP') }}</title>
+        <meta name="theme-color" content="#1e3a8a">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+        <meta name="apple-mobile-web-app-title" content="Hande High">
+        <link rel="manifest" href="{{ asset('manifest.webmanifest') }}">
+        <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('icons/favicon-32x32.png') }}">
+        <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('icons/apple-touch-icon.png') }}">
+        <title>{{ config('app.name', 'Hande High School ERP') }}</title>
         @if (file_exists(public_path('build/manifest.json')) || file_exists(public_path('hot')))
             @vite(['resources/css/app.css', 'resources/js/app.js'])
         @else
@@ -31,9 +38,9 @@
             <div id="erpSidebarBackdrop" class="erp-sidebar-backdrop" onclick="closeMobileSidebar()" aria-hidden="true"></div>
             <aside id="erpSidebar" class="erp-sidebar hidden md:flex w-64 shrink-0 h-screen sticky top-0 flex-col border-r border-slate-800 bg-slate-950/80 backdrop-blur-xl">
                 <div class="h-16 flex items-center justify-between px-6 border-b border-slate-800">
-                    <span class="inline-flex items-center gap-2">
-                        <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500 text-xs font-bold tracking-tight">SE</span>
-                        <span class="text-sm font-semibold tracking-tight">School ERP</span>
+                    <span class="inline-flex items-center gap-2.5">
+                        <img src="{{ asset('icons/icon-192x192.png') }}" alt="Hande High School" class="h-8 w-8 rounded-lg object-contain bg-white p-0.5 shadow-sm">
+                        <span class="text-sm font-semibold tracking-tight">{{ $user?->school?->name ?? 'Hande High ERP' }}</span>
                     </span>
                     <button type="button" onclick="closeMobileSidebar()" aria-label="Close navigation menu" class="md:hidden inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-700 bg-slate-900/90 text-slate-300 hover:text-white hover:bg-slate-800 transition">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -886,7 +893,11 @@
                         </div>
                     </div>
                     @if($user)
-                        <div class="flex items-center gap-4">
+                        <div class="flex items-center gap-3">
+                            <button type="button" id="pwaInstallBtn" class="hidden items-center gap-1.5 rounded-full border border-indigo-500/60 bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-600/40 transition" title="Install Hande High School App icon on this device">
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                <span>Install App</span>
+                            </button>
                             <div class="hidden sm:flex flex-col text-right text-xs text-slate-400">
                                 <span class="text-slate-100 text-sm font-medium">{{ $user->name }}</span>
                                 <span>{{ $user->email }}</span>
@@ -1120,6 +1131,59 @@
                 }
                 pollUnread();
                 setInterval(pollUnread, 8000);
+            })();
+
+            // PWA Service Worker registration & Install App prompt
+            (function() {
+                if ('serviceWorker' in navigator) {
+                    window.addEventListener('load', function() {
+                        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
+                    });
+                }
+
+                var deferredPrompt = null;
+                var installBtn = document.getElementById('pwaInstallBtn');
+                var isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+                var isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+
+                if (installBtn && !isStandalone && isIos) {
+                    installBtn.classList.remove('hidden');
+                    installBtn.classList.add('inline-flex');
+                    installBtn.addEventListener('click', function() {
+                        alert('To install the Hande High icon on iPhone/iPad:\n\n1. Tap the Share button at the bottom of Safari\n2. Tap "Add to Home Screen"\n3. Tap "Add"');
+                    });
+                }
+
+                window.addEventListener('beforeinstallprompt', function(e) {
+                    e.preventDefault();
+                    deferredPrompt = e;
+                    if (installBtn && !isStandalone) {
+                        installBtn.classList.remove('hidden');
+                        installBtn.classList.add('inline-flex');
+                    }
+                });
+
+                if (installBtn && !isIos) {
+                    installBtn.addEventListener('click', function() {
+                        if (!deferredPrompt) return;
+                        deferredPrompt.prompt();
+                        deferredPrompt.userChoice.then(function(choice) {
+                            if (choice.outcome === 'accepted') {
+                                installBtn.classList.add('hidden');
+                                installBtn.classList.remove('inline-flex');
+                            }
+                            deferredPrompt = null;
+                        });
+                    });
+                }
+
+                window.addEventListener('appinstalled', function() {
+                    if (installBtn) {
+                        installBtn.classList.add('hidden');
+                        installBtn.classList.remove('inline-flex');
+                    }
+                    deferredPrompt = null;
+                });
             })();
         </script>
     </body>

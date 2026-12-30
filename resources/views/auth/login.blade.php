@@ -3,7 +3,14 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Login - {{ config('app.name', 'School ERP') }}</title>
+        <meta name="theme-color" content="#1e3a8a">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+        <meta name="apple-mobile-web-app-title" content="Hande High">
+        <link rel="manifest" href="{{ asset('manifest.webmanifest') }}">
+        <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('icons/favicon-32x32.png') }}">
+        <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('icons/apple-touch-icon.png') }}">
+        <title>Login - {{ config('app.name', 'Hande High School ERP') }}</title>
         @if (file_exists(public_path('build/manifest.json')) || file_exists(public_path('hot')))
             @vite(['resources/css/app.css', 'resources/js/app.js'])
         @else
@@ -35,8 +42,8 @@
 
             <div class="rounded-2xl border border-slate-800 bg-slate-900/80 shadow-xl shadow-slate-900/60 px-7 py-8 backdrop-blur-xl">
                 <div class="flex flex-col items-center mb-6">
-                    <span class="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500 text-sm font-bold tracking-tight">SE</span>
-                    <h1 class="mt-3 text-lg font-semibold tracking-tight">Sign in to School ERP</h1>
+                    <img src="{{ asset('icons/icon-192x192.png') }}" alt="Hande High School" class="h-16 w-16 rounded-2xl object-contain bg-white p-1 shadow-lg">
+                    <h1 class="mt-3 text-lg font-semibold tracking-tight">Sign in to Hande High ERP</h1>
                     <p class="mt-1 text-xs text-slate-400">Centralized academics, finance, and administration.</p>
                 </div>
 
@@ -79,5 +86,12 @@
                 </form>
             </div>
         </div>
+        <script>
+            if ('serviceWorker' in navigator) {
+                window.addEventListener('load', function() {
+                    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
+                });
+            }
+        </script>
     </body>
 </html>
