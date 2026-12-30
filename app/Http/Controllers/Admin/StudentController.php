@@ -65,50 +65,115 @@ class StudentController extends Controller
         }
 
         if ($request->filled('grade')) {
-            $grade = $classMapping->canonicalGrade($school->id, $request->input('grade'), $request->input('grade'), (string) now()->year)
-                ?? $request->input('grade');
+            $rawGradeInput = trim((string) $request->input('grade'));
+            $grade = $classMapping->canonicalDisplayGrade($rawGradeInput)
+                ?? $classMapping->canonicalGrade($school->id, $rawGradeInput, $rawGradeInput, (string) now()->year)
+                ?? $rawGradeInput;
             $gradeAliases = $classMapping->gradeAliases($grade);
             $classAliases = $classMapping->gradeAliasesForSchool($school->id, $grade);
-            $query->where(function ($q) use ($gradeAliases, $classAliases, $school) {
-                // A linked class record is authoritative. Only fall back to
-                // legacy profile/enrollment text when no linked current class
-                // exists, so stale profile grades cannot place a student in
-                // the wrong form.
-                $q->whereHas('currentEnrollment.class', fn ($cq) => $cq
-                    ->where('school_id', $school->id)
-                    ->whereIn('grade', $gradeAliases))
-                    ->orWhere(function ($legacy) use ($gradeAliases, $classAliases, $school) {
-                        $legacy->whereDoesntHave('currentEnrollment', fn ($eq) => $eq->whereNotNull('class_id'))
-                            ->where(function ($placement) use ($gradeAliases, $classAliases, $school) {
-                                $placement->whereIn('students.grade', $gradeAliases)
-                                    ->orWhereIn('students.class_name', $classAliases)
-                                    ->orWhereHas('enrollments', function ($eq) use ($gradeAliases, $classAliases, $school) {
-                                        $eq->where('school_id', $school->id)
-                                            ->whereNull('class_id')
-                                            ->where(function ($enrollmentQuery) use ($gradeAliases, $classAliases) {
-                                                $enrollmentQuery->whereIn('grade', $gradeAliases)
-                                                    ->orWhereIn('class_name', $classAliases);
-                                            });
-                                    });
-                            });
+
+            // Prefix patterns like "Form 1 %" or "Lower 6 %" so stream-qualified values always match
+            $likePrefixes = [];
+            if (preg_match('/^Form\s+(\d+)$/i', $grade, $gm)) {
+                $likePrefixes[] = 'Form ' . $gm[1] . ' %';
+                $likePrefixes[] = 'Grade ' . $gm[1] . ' %';
+            } elseif (strcasecmp($grade, 'Lower 6') === 0) {
+                $likePrefixes[] = 'Lower 6 %';
+                $likePrefixes[] = '5 Lower 6%';
+                $likePrefixes[] = 'Form 5 %';
+            } elseif (strcasecmp($grade, 'Upper 6') === 0) {
+                $likePrefixes[] = 'Upper 6 %';
+                $likePrefixes[] = '6 Upper 6%';
+                $likePrefixes[] = 'Form 6 %';
+            }
+
+            // Pre-resolve matching SchoolClass IDs for this school (fast indexed lookup)
+            $matchingClassIds = SchoolClass::where('school_id', $school->id)
+                ->where(function ($cq) use ($gradeAliases, $classAliases, $likePrefixes) {
+                    $cq->whereIn('grade', $gradeAliases)
+                        ->orWhereIn('name', $classAliases);
+                    foreach ($likePrefixes as $pfx) {
+                        $cq->orWhere('grade', 'like', $pfx)
+                            ->orWhere('name', 'like', $pfx);
+                    }
+                })
+                ->pluck('id')
+                ->all();
+
+            // Pre-resolve students with an active enrollment matching this grade/class
+            $enrolledMatchStudentIds = DB::table('enrollments')
+                ->where('school_id', $school->id)
+                ->where('status', 'active')
+                ->where(function ($eq) use ($matchingClassIds, $gradeAliases, $classAliases, $likePrefixes) {
+                    if (! empty($matchingClassIds)) {
+                        $eq->whereIn('class_id', $matchingClassIds);
+                    }
+                    $eq->orWhereIn('grade', $gradeAliases)
+                        ->orWhereIn('class_name', $classAliases);
+                    foreach ($likePrefixes as $pfx) {
+                        $eq->orWhere('grade', 'like', $pfx)
+                            ->orWhere('class_name', 'like', $pfx);
+                    }
+                })
+                ->distinct()
+                ->pluck('student_id')
+                ->all();
+
+            // Students who have an active enrollment in a DIFFERENT grade/class should NOT match via stale profile text
+            $activeEnrolledStudentIds = DB::table('enrollments')
+                ->where('school_id', $school->id)
+                ->where('status', 'active')
+                ->distinct()
+                ->pluck('student_id')
+                ->all();
+
+            $query->where(function ($q) use ($enrolledMatchStudentIds, $activeEnrolledStudentIds, $gradeAliases, $classAliases, $likePrefixes) {
+                if (! empty($enrolledMatchStudentIds)) {
+                    $q->whereIn('students.id', $enrolledMatchStudentIds);
+                }
+
+                // Fallback to student profile grade/class_name for students without an active enrollment
+                $q->orWhere(function ($profileQ) use ($activeEnrolledStudentIds, $gradeAliases, $classAliases, $likePrefixes) {
+                    if (! empty($activeEnrolledStudentIds)) {
+                        $profileQ->whereNotIn('students.id', $activeEnrolledStudentIds);
+                    }
+                    $profileQ->where(function ($matchQ) use ($gradeAliases, $classAliases, $likePrefixes) {
+                        $matchQ->whereIn('students.grade', $gradeAliases)
+                            ->orWhereIn('students.class_name', $classAliases);
+                        foreach ($likePrefixes as $pfx) {
+                            $matchQ->orWhere('students.grade', 'like', $pfx)
+                                ->orWhere('students.class_name', 'like', $pfx);
+                        }
                     });
+                });
             });
         }
 
         if ($request->filled('stream') || $request->filled('class_name')) {
-            $stream = $request->input('stream') ?: $request->input('class_name');
-            $query->where(function ($q) use ($stream, $school) {
-                $q->whereHas('currentEnrollment.class', fn ($cq) => $cq->where('school_id', $school->id)->where('name', $stream))
-                    ->orWhere(function ($legacy) use ($stream, $school) {
-                        $legacy->whereDoesntHave('currentEnrollment', fn ($eq) => $eq->whereNotNull('class_id'))
-                            ->where(function ($placement) use ($stream, $school) {
-                                $placement->where('students.class_name', $stream)
-                                    ->orWhereHas('enrollments', fn ($eq) => $eq
-                                        ->where('school_id', $school->id)
-                                        ->whereNull('class_id')
-                                        ->where('class_name', $stream));
-                            });
-                    });
+            $stream = trim((string) ($request->input('stream') ?: $request->input('class_name')));
+            $matchingStreamClassIds = SchoolClass::where('school_id', $school->id)
+                ->where('name', $stream)
+                ->pluck('id')
+                ->all();
+
+            $enrolledStreamStudentIds = DB::table('enrollments')
+                ->where('school_id', $school->id)
+                ->where('status', 'active')
+                ->where(function ($eq) use ($matchingStreamClassIds, $stream) {
+                    if (! empty($matchingStreamClassIds)) {
+                        $eq->whereIn('class_id', $matchingStreamClassIds);
+                    }
+                    $eq->orWhere('class_name', $stream);
+                })
+                ->distinct()
+                ->pluck('student_id')
+                ->all();
+
+            $query->where(function ($q) use ($enrolledStreamStudentIds, $stream) {
+                if (! empty($enrolledStreamStudentIds)) {
+                    $q->whereIn('students.id', $enrolledStreamStudentIds);
+                }
+                $q->orWhere('students.class_name', $stream);
             });
         }
 
@@ -144,14 +209,31 @@ class StudentController extends Controller
             $query->where('funding_status', $request->funding_status);
         }
 
+        $gradeOrder = [
+            'Form 1' => 1, 'Form 2' => 2, 'Form 3' => 3, 'Form 4' => 4,
+            'Lower 6' => 5, 'Upper 6' => 6,
+        ];
+
         $gradeOptions = Student::where('school_id', $school->id)->whereNotNull('grade')->distinct()->pluck('grade')
             ->merge(SchoolClass::where('school_id', $school->id)->whereNotNull('grade')->distinct()->pluck('grade'))
-            ->map(fn ($option) => $classMapping->canonicalGrade($school->id, $option, $option, (string) now()->year) ?? trim($option))
-            ->filter()->unique()->sort()->values();
+            ->merge(Enrollment::where('school_id', $school->id)->where('status', 'active')->whereNotNull('grade')->distinct()->pluck('grade'))
+            ->map(fn ($option) => $classMapping->canonicalDisplayGrade($option))
+            ->filter()
+            ->unique()
+            ->sortBy(fn ($g) => sprintf('%02d_%s', $gradeOrder[$g] ?? 99, $g))
+            ->values();
+
+        $classOptions = SchoolClass::where('school_id', $school->id)->whereNotNull('name')->distinct()->pluck('name')
+            ->merge(Student::where('school_id', $school->id)->where('status', '!=', 'archived')->whereNotNull('class_name')->where('class_name', '!=', '')->distinct()->pluck('class_name'))
+            ->map(fn ($c) => trim((string) $c))
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
 
         $students = $query->latest()->paginate(20)->appends($request->query());
 
-        return view('admin.students.index', compact('school', 'students', 'gradeOptions'));
+        return view('admin.students.index', compact('school', 'students', 'gradeOptions', 'classOptions'));
     }
 
     public function show(Student $student)

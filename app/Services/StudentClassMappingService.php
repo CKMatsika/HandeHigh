@@ -107,6 +107,38 @@ class StudentClassMappingService
             ?: (filled($grade) ? trim($grade) : null);
     }
 
+    public function canonicalDisplayGrade(?string $raw): ?string
+    {
+        if (blank($raw)) {
+            return null;
+        }
+
+        $cleaned = trim((string) $raw);
+
+        if (preg_match('/^(?:lower\s*6|l6|5\s*lower\s*6)/i', $cleaned)) {
+            return 'Lower 6';
+        }
+        if (preg_match('/^(?:upper\s*6|u6|6\s*upper\s*6)/i', $cleaned)) {
+            return 'Upper 6';
+        }
+        if (preg_match('/^(?:form|grade)\s*(\d+)\b/i', $cleaned, $m)) {
+            return match ($m[1]) {
+                '5' => 'Lower 6',
+                '6' => 'Upper 6',
+                default => 'Form ' . $m[1],
+            };
+        }
+        if (is_numeric($cleaned)) {
+            return match ((string) (int) $cleaned) {
+                '5' => 'Lower 6',
+                '6' => 'Upper 6',
+                default => 'Form ' . (int) $cleaned,
+            };
+        }
+
+        return $cleaned;
+    }
+
     public function gradeAliasesForSchool(int $schoolId, ?string $grade): array
     {
         $aliases = $this->gradeAliases($grade);
@@ -126,6 +158,6 @@ class StudentClassMappingService
             }
         }
 
-        return array_values(array_unique($aliases));
+        return array_values(array_unique(array_filter($aliases, fn ($v) => $v !== '')));
     }
 }

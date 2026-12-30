@@ -44,11 +44,20 @@
                     class="w-full rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm">
             </div>
             <div class="min-w-[140px]">
-                <label class="text-xs text-slate-400 mb-1 block">Grade</label>
+                <label class="text-xs text-slate-400 mb-1 block">Grade / Form</label>
                 <select name="grade" class="w-full rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm">
                     <option value="">All Grades</option>
                     @foreach($gradeOptions as $g)
                         <option value="{{ $g }}" {{ request('grade') == $g ? 'selected' : '' }}>{{ $g }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="min-w-[160px]">
+                <label class="text-xs text-slate-400 mb-1 block">Class / Stream</label>
+                <select name="class_name" class="w-full rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm">
+                    <option value="">All Classes</option>
+                    @foreach(($classOptions ?? collect()) as $c)
+                        <option value="{{ $c }}" {{ request('class_name') == $c ? 'selected' : '' }}>{{ $c }}</option>
                     @endforeach
                 </select>
             </div>
@@ -70,7 +79,13 @@
                     <option value="no" {{ request('boarding') == 'no' ? 'selected' : '' }}>Day Scholar</option>
                 </select>
             </div>
-            <button type="submit" class="ms-button ms-button-primary">Apply filters</button>
+            <div class="w-full flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3 mt-1">
+                <p class="text-xs text-slate-400">{{ number_format($students->total()) }} student{{ $students->total() === 1 ? '' : 's' }} found</p>
+                <div class="flex gap-2">
+                    <a href="{{ route('admin.students.index') }}" class="rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 transition">Clear filters</a>
+                    <button type="submit" class="ms-button ms-button-primary">Apply filters</button>
+                </div>
+            </div>
         </form>
     </div>
 
