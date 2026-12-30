@@ -90,7 +90,7 @@
             <div class="flex items-center justify-between">
                 <div>
                     <p class="text-xs text-slate-400">Avg Attendance</p>
-                    <p class="text-lg font-semibold text-slate-50">{{ $attendance->isNotEmpty() ? round($attendance->avg('rate')) : 0 }}%</p>
+                    <p class="text-lg font-semibold text-slate-50">{{ $attendance->isNotEmpty() ? round($attendance->avg('rate')) . '%' : '—' }}</p>
                 </div>
                 <span class="h-8 w-8 rounded-full bg-cyan-500/20 flex items-center justify-center">
                     <span class="h-2 w-2 rounded-full bg-cyan-400"></span>
@@ -148,12 +148,6 @@
                                         <a href="{{ route('parent.students.results', $student) }}" class="text-[10px] text-indigo-400 hover:text-indigo-300 transition">Results</a>
                                         <span class="text-[10px] text-slate-600">•</span>
                                         <a href="{{ route('parent.students.statement', $student) }}?academic_year={{ now()->format('Y') }}" class="text-[10px] text-purple-400 hover:text-purple-300 transition">Statement</a>
-                                        {{-- Debug: Show route exists --}}
-                                        @if(route('parent.students.statement', $student, false))
-                                            <span class="text-green-400 text-[8px]">✓</span>
-                                        @else
-                                            <span class="text-red-400 text-[8px]">✗</span>
-                                        @endif
                                     </div>
                                 </div>
                                 <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400">
@@ -196,7 +190,7 @@
                             </div>
                         </div>
                     @empty
-                        <p class="text-xs text-slate-500 text-center py-4">No messages</p>
+                        <p class="text-xs text-slate-500 text-center py-4">No messages from school yet.</p>
                     @endforelse
                 </div>
             </div>
@@ -225,7 +219,7 @@
                             <p class="text-[10px] text-slate-500 mt-2">{{ $announcement->date->format('M j, Y') }}</p>
                         </div>
                     @empty
-                        <p class="text-xs text-slate-500 text-center py-4">No announcements</p>
+                        <p class="text-xs text-slate-500 text-center py-4">No school announcements yet.</p>
                     @endforelse
                 </div>
             </div>

@@ -47,67 +47,61 @@ class ParentController extends Controller
                     ->with(['enrollments.class', 'invoices', 'results'])
                     ->get();
             
-            // Get all invoices for guardian's children
+            // Real invoices for guardian's children (excluding cancelled)
             $studentIds = $students->pluck('id');
-            $invoices = Invoice::whereIn('student_id', $studentIds)
-                ->orderBy('issued_at', 'desc')
-                ->limit(10)
-                ->get();
-            
-            // Get all results for guardian's children
-            $results = Result::whereIn('student_id', $studentIds)
-                ->with(['student', 'subject'])
-                ->orderBy('created_at', 'desc')
-                ->limit(10)
-                ->get();
-            
-            // Sample attendance data for children
-            $attendance = collect();
-            foreach ($students as $student) {
-                $attendance->push((object)[
-                    'student' => $student->first_name . ' ' . $student->last_name,
-                    'date' => now()->subDays(1),
-                    'status' => 'present',
-                    'rate' => 95
-                ]);
-                $attendance->push((object)[
-                    'student' => $student->first_name . ' ' . $student->last_name,
-                    'date' => now()->subDays(2),
-                    'status' => 'present',
-                    'rate' => 90
+            $invoices = $studentIds->isEmpty()
+                ? collect()
+                : Invoice::where('school_id', $school->id)
+                    ->whereIn('student_id', $studentIds)
+                    ->where('status', '!=', 'cancelled')
+                    ->orderBy('issued_at', 'desc')
+                    ->get();
+
+            // Real academic results for guardian's children
+            $results = $studentIds->isEmpty()
+                ? collect()
+                : Result::whereIn('student_id', $studentIds)
+                    ->with(['student', 'subject'])
+                    ->orderBy('created_at', 'desc')
+                    ->limit(15)
+                    ->get();
+
+            // Real attendance records for guardian's children (empty until attendance is recorded)
+            if ($studentIds->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasTable('attendances')) {
+                $rawAttendance = \App\Models\Attendance::where('school_id', $school->id)
+                    ->whereIn('student_id', $studentIds)
+                    ->with('student:id,first_name,last_name')
+                    ->orderByDesc('attendance_date')
+                    ->limit(20)
+                    ->get();
+
+                $attendance = $rawAttendance->map(fn ($a) => (object) [
+                    'student' => $a->student ? trim($a->student->first_name . ' ' . $a->student->last_name) : 'Student #' . $a->student_id,
+                    'date' => $a->attendance_date instanceof \Carbon\Carbon ? $a->attendance_date : \Carbon\Carbon::parse($a->attendance_date),
+                    'status' => strtolower((string) $a->status),
+                    'rate' => strtolower((string) $a->status) === 'present' ? 100 : (strtolower((string) $a->status) === 'late' ? 75 : 0),
                 ]);
             }
-            
-            // Sample announcements
-            $announcements = collect([
-                (object)['title' => 'Parent-Teacher Meeting', 'message' => 'Scheduled for next Friday at 2 PM', 'date' => now()->subDays(1), 'priority' => 'high'],
-                (object)['title' => 'School Holiday', 'message' => 'School will be closed next Monday for public holiday', 'date' => now()->subDays(3), 'priority' => 'medium'],
-                (object)['title' => 'Exam Schedule', 'message' => 'Final exams will begin in two weeks', 'date' => now()->subDays(5), 'priority' => 'medium'],
-            ]);
-            
-            // Sample communications
-            $communications = collect([
-                (object)['type' => 'email', 'subject' => 'Student Progress Report', 'from' => 'Mr. Smith', 'date' => now()->subHours(2), 'status' => 'read'],
-                (object)['type' => 'sms', 'subject' => 'Attendance Alert', 'from' => 'School System', 'date' => now()->subHours(6), 'status' => 'unread'],
-                (object)['type' => 'email', 'subject' => 'Fee Reminder', 'from' => 'Accounts Office', 'date' => now()->subDays(1), 'status' => 'read'],
-            ]);
+
+            // Real announcements & communications (empty until live school broadcasts/messages are sent)
+            $announcements = collect();
+            $communications = collect();
         } else {
-            // For super admin, show sample data
-            $students = $school->students()->limit(3)->with(['enrollments.class'])->get();
-            $invoices = $school->invoices()->orderBy('issued_at', 'desc')->limit(5)->get();
+            // Super-admin preview: show real school records only, zero fabricated sample items
+            $students = $school->students()->operationalActive($school->id)->limit(3)->with(['enrollments.class'])->get();
+            $studentIds = $students->pluck('id');
+            $invoices = $studentIds->isEmpty()
+                ? collect()
+                : Invoice::where('school_id', $school->id)
+                    ->whereIn('student_id', $studentIds)
+                    ->where('status', '!=', 'cancelled')
+                    ->orderBy('issued_at', 'desc')
+                    ->limit(10)
+                    ->get();
             $results = collect();
-            
-            $attendance = collect([
-                (object)['student' => 'Sample Student', 'date' => now()->subDays(1), 'status' => 'present', 'rate' => 85],
-            ]);
-            
-            $announcements = collect([
-                (object)['title' => 'Sample Announcement', 'message' => 'This is a sample announcement for testing', 'date' => now(), 'priority' => 'medium'],
-            ]);
-            
-            $communications = collect([
-                (object)['type' => 'email', 'subject' => 'Sample Communication', 'from' => 'Sample Sender', 'date' => now(), 'status' => 'unread'],
-            ]);
+            $attendance = collect();
+            $announcements = collect();
+            $communications = collect();
         }
 
         return view('portal.parent.dashboard', [

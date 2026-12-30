@@ -9,15 +9,15 @@
             <p class="text-slate-400 mt-1">Manage procurement requests, vendors, and spending analysis</p>
         </div>
         <div class="flex items-center gap-3">
-            <select class="rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm">
-                <option>This Month</option>
-                <option>Last Month</option>
-                <option>This Quarter</option>
-                <option>This Year</option>
-            </select>
-            <button class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm transition-colors">
-                New Request
-            </button>
+            @if(\Illuminate\Support\Facades\Route::has('admin.procurement.requisitions.create'))
+                <a href="{{ route('admin.procurement.requisitions.create') }}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors">
+                    + New Requisition
+                </a>
+            @else
+                <a href="{{ route('admin.vendors.index') }}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors">
+                    Manage Vendors
+                </a>
+            @endif
         </div>
     </div>
 
@@ -155,6 +155,15 @@
     </div>
 
     <!-- Detailed Sections -->
+    @php
+        $totalReq = (int) ($stats['procurement_overview']['total_requests'] ?? 0);
+        $pendingPct = $totalReq > 0 ? round(($stats['procurement_overview']['pending_approval'] / $totalReq) * 100) : 0;
+        $inProgressPct = $totalReq > 0 ? round(($stats['procurement_overview']['in_progress'] / $totalReq) * 100) : 0;
+        $completedPct = $totalReq > 0 ? round(($stats['procurement_overview']['completed'] / $totalReq) * 100) : 0;
+        $budgetAlloc = (float) ($stats['spending_analysis']['budget_allocated'] ?? 0);
+        $ytdSpend = (float) ($stats['spending_analysis']['ytd_spending'] ?? 0);
+        $budgetUtilPct = $budgetAlloc > 0 ? min(100, round(($ytdSpend / $budgetAlloc) * 100)) : 0;
+    @endphp
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Procurement Status -->
         <div class="bg-slate-800 rounded-lg p-6 border border-slate-700">
@@ -163,34 +172,34 @@
                 <div>
                     <div class="flex justify-between items-center mb-2">
                         <span class="text-slate-400 text-sm">Request Status</span>
-                        <span class="text-slate-100 font-medium">{{ $stats['procurement_overview']['total_requests'] }} Total</span>
+                        <span class="text-slate-100 font-medium">{{ number_format($totalReq) }} Total</span>
                     </div>
                     <div class="space-y-2">
                         <div class="flex justify-between items-center">
                             <span class="text-yellow-400 text-sm">Pending Approval</span>
                             <div class="flex items-center gap-2">
                                 <div class="w-32 bg-slate-700 rounded-full h-2">
-                                    <div class="bg-yellow-500 h-2 rounded-full" style="width: {{ ($stats['procurement_overview']['pending_approval'] / $stats['procurement_overview']['total_requests']) * 100 }}%"></div>
+                                    <div class="bg-yellow-500 h-2 rounded-full" style="width: {{ $pendingPct }}%"></div>
                                 </div>
-                                <span class="text-yellow-400 text-sm">{{ $stats['procurement_overview']['pending_approval'] }}</span>
+                                <span class="text-yellow-400 text-sm">{{ number_format($stats['procurement_overview']['pending_approval']) }}</span>
                             </div>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-blue-400 text-sm">In Progress</span>
                             <div class="flex items-center gap-2">
                                 <div class="w-32 bg-slate-700 rounded-full h-2">
-                                    <div class="bg-blue-500 h-2 rounded-full" style="width: {{ ($stats['procurement_overview']['in_progress'] / $stats['procurement_overview']['total_requests']) * 100 }}%"></div>
+                                    <div class="bg-blue-500 h-2 rounded-full" style="width: {{ $inProgressPct }}%"></div>
                                 </div>
-                                <span class="text-blue-400 text-sm">{{ $stats['procurement_overview']['in_progress'] }}</span>
+                                <span class="text-blue-400 text-sm">{{ number_format($stats['procurement_overview']['in_progress']) }}</span>
                             </div>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-green-400 text-sm">Completed</span>
                             <div class="flex items-center gap-2">
                                 <div class="w-32 bg-slate-700 rounded-full h-2">
-                                    <div class="bg-green-500 h-2 rounded-full" style="width: {{ ($stats['procurement_overview']['completed'] / $stats['procurement_overview']['total_requests']) * 100 }}%"></div>
+                                    <div class="bg-green-500 h-2 rounded-full" style="width: {{ $completedPct }}%"></div>
                                 </div>
-                                <span class="text-green-400 text-sm">{{ $stats['procurement_overview']['completed'] }}</span>
+                                <span class="text-green-400 text-sm">{{ number_format($stats['procurement_overview']['completed']) }}</span>
                             </div>
                         </div>
                     </div>
@@ -200,17 +209,19 @@
 
         <!-- Spending Analysis -->
         <div class="bg-slate-800 rounded-lg p-6 border border-slate-700">
-            <h3 class="text-lg font-semibold text-slate-100 mb-4">Spending Analysis</h3>
+            <h3 class="text-lg font-semibold text-slate-100 mb-4">Spending Analysis (YTD)</h3>
             <div class="space-y-4">
                 <div>
                     <div class="flex justify-between items-center mb-2">
                         <span class="text-slate-400 text-sm">Budget Utilization</span>
-                        <span class="text-slate-100 font-medium">{{ App\Services\CurrencyService::format($stats['spending_analysis']['ytd_spending'], $currentCurrency) }} / {{ App\Services\CurrencyService::format($stats['spending_analysis']['budget_allocated'], $currentCurrency) }}</span>
+                        <span class="text-slate-100 font-medium">{{ App\Services\CurrencyService::format($ytdSpend, $currentCurrency) }} / {{ App\Services\CurrencyService::format($budgetAlloc, $currentCurrency) }}</span>
                     </div>
                     <div class="w-full bg-slate-700 rounded-full h-3">
-                        <div class="bg-gradient-to-r from-green-500 to-blue-500 h-3 rounded-full" style="width: {{ ($stats['spending_analysis']['ytd_spending'] / $stats['spending_analysis']['budget_allocated']) * 100 }}%"></div>
+                        <div class="bg-gradient-to-r from-green-500 to-blue-500 h-3 rounded-full" style="width: {{ $budgetUtilPct }}%"></div>
                     </div>
-                    <p class="text-xs text-slate-400 mt-2">{{ round(($stats['spending_analysis']['ytd_spending'] / $stats['spending_analysis']['budget_allocated']) * 100) }}% of budget used</p>
+                    <p class="text-xs text-slate-400 mt-2">
+                        {{ $budgetAlloc > 0 ? $budgetUtilPct . '% of approved budget used' : 'No active budget allocated yet' }}
+                    </p>
                 </div>
                 <div class="pt-3 border-t border-slate-700">
                     <div class="flex justify-between items-center">
@@ -218,8 +229,8 @@
                         <span class="text-green-400 font-medium">{{ App\Services\CurrencyService::format($stats['spending_analysis']['remaining_budget'], $currentCurrency) }}</span>
                     </div>
                     <div class="flex justify-between items-center mt-2">
-                        <span class="text-slate-400 text-sm">YTD Spending</span>
-                        <span class="text-blue-400 font-medium">{{ App\Services\CurrencyService::format($stats['spending_analysis']['ytd_spending'], $currentCurrency) }}</span>
+                        <span class="text-slate-400 text-sm">YTD Bills Spending</span>
+                        <span class="text-blue-400 font-medium">{{ App\Services\CurrencyService::format($ytdSpend, $currentCurrency) }}</span>
                     </div>
                 </div>
             </div>
@@ -233,43 +244,43 @@
             <h3 class="text-lg font-semibold text-slate-100 mb-4">Vendor Management</h3>
             <div class="grid grid-cols-2 gap-4">
                 <div class="text-center p-4 bg-slate-700 rounded-lg">
-                    <p class="text-3xl font-bold text-slate-100">{{ $stats['vendor_management']['active_vendors'] }}</p>
+                    <p class="text-3xl font-bold text-slate-100">{{ number_format($stats['vendor_management']['active_vendors']) }}</p>
                     <p class="text-slate-400 text-sm mt-1">Active Vendors</p>
                 </div>
                 <div class="text-center p-4 bg-slate-700 rounded-lg">
-                    <p class="text-3xl font-bold text-green-400">{{ $stats['vendor_management']['new_vendors'] }}</p>
+                    <p class="text-3xl font-bold text-green-400">{{ number_format($stats['vendor_management']['new_vendors']) }}</p>
                     <p class="text-slate-400 text-sm mt-1">New This Month</p>
                 </div>
                 <div class="text-center p-4 bg-slate-700 rounded-lg">
-                    <p class="text-3xl font-bold text-red-400">{{ $stats['vendor_management']['blacklisted_vendors'] }}</p>
-                    <p class="text-slate-400 text-sm mt-1">Blacklisted</p>
+                    <p class="text-3xl font-bold text-red-400">{{ number_format($stats['vendor_management']['inactive_vendors'] ?? 0) }}</p>
+                    <p class="text-slate-400 text-sm mt-1">Inactive Vendors</p>
                 </div>
                 <div class="text-center p-4 bg-slate-700 rounded-lg">
-                    <p class="text-3xl font-bold text-blue-400">{{ round($stats['vendor_management']['active_vendors'] / 4) }}</p>
-                    <p class="text-slate-400 text-sm mt-1">Avg. Rating</p>
+                    <p class="text-3xl font-bold text-blue-400">{{ number_format($stats['vendor_management']['total_vendors'] ?? $stats['vendor_management']['active_vendors']) }}</p>
+                    <p class="text-slate-400 text-sm mt-1">Total Registered</p>
                 </div>
             </div>
         </div>
 
         <!-- Recent Activities -->
         <div class="bg-slate-800 rounded-lg p-6 border border-slate-700">
-            <h3 class="text-lg font-semibold text-slate-100 mb-4">Recent Activities</h3>
+            <h3 class="text-lg font-semibold text-slate-100 mb-4">Procurement Pipeline</h3>
             <div class="grid grid-cols-2 gap-4">
                 <div class="text-center p-4 bg-slate-700 rounded-lg">
-                    <p class="text-3xl font-bold text-slate-100">{{ $stats['recent_activities']['quotes_received'] }}</p>
+                    <p class="text-3xl font-bold text-slate-100">{{ number_format($stats['recent_activities']['quotes_received']) }}</p>
                     <p class="text-slate-400 text-sm mt-1">Quotes Received</p>
                 </div>
                 <div class="text-center p-4 bg-slate-700 rounded-lg">
-                    <p class="text-3xl font-bold text-green-400">{{ $stats['recent_activities']['contracts_signed'] }}</p>
-                    <p class="text-slate-400 text-sm mt-1">Contracts Signed</p>
+                    <p class="text-3xl font-bold text-green-400">{{ number_format($stats['recent_activities']['purchase_orders']) }}</p>
+                    <p class="text-slate-400 text-sm mt-1">Purchase Orders</p>
                 </div>
                 <div class="text-center p-4 bg-slate-700 rounded-lg">
-                    <p class="text-3xl font-bold text-blue-400">{{ $stats['recent_activities']['deliveries_received'] }}</p>
-                    <p class="text-slate-400 text-sm mt-1">Deliveries Received</p>
+                    <p class="text-3xl font-bold text-blue-400">{{ number_format($stats['recent_activities']['deliveries_received']) }}</p>
+                    <p class="text-slate-400 text-sm mt-1">GRV Deliveries</p>
                 </div>
                 <div class="text-center p-4 bg-slate-700 rounded-lg">
-                    <p class="text-3xl font-bold text-yellow-400">{{ round($stats['recent_activities']['quotes_received'] * 0.8) }}</p>
-                    <p class="text-slate-400 text-sm mt-1">Pending Orders</p>
+                    <p class="text-3xl font-bold text-yellow-400">{{ number_format($stats['recent_activities']['pending_orders']) }}</p>
+                    <p class="text-slate-400 text-sm mt-1">Open Orders</p>
                 </div>
             </div>
         </div>

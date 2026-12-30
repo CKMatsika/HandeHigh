@@ -628,28 +628,108 @@ class DashboardController extends Controller
             abort(403);
         }
 
-        // Get statistics for procurement officer dashboard
+        $schoolId = (int) $school->id;
+        $monthStart = now()->startOfMonth();
+        $currentYear = (int) now()->year;
+
+        // 1. Real Procurement Requisitions
+        $totalRequests = 0;
+        $pendingApproval = 0;
+        $inProgress = 0;
+        $completed = 0;
+        if (\Illuminate\Support\Facades\Schema::hasTable('procurement_requisitions')) {
+            $reqBase = DB::table('procurement_requisitions')->where('school_id', $schoolId);
+            $totalRequests = (clone $reqBase)->count();
+            $pendingApproval = (clone $reqBase)->whereIn('status', ['draft', 'submitted', 'pending', 'pending_approval', 'under_review'])->count();
+            $inProgress = (clone $reqBase)->whereIn('status', ['approved', 'in_progress', 'rfq_sent', 'ordered', 'partially_received'])->count();
+            $completed = (clone $reqBase)->whereIn('status', ['completed', 'received', 'closed', 'fulfilled'])->count();
+        }
+
+        // 2. Real Vendors
+        $totalVendors = 0;
+        $activeVendors = 0;
+        $newVendors = 0;
+        $inactiveVendors = 0;
+        if (\Illuminate\Support\Facades\Schema::hasTable('vendors')) {
+            $vendorBase = DB::table('vendors')->where('school_id', $schoolId);
+            $totalVendors = (clone $vendorBase)->count();
+            if (\Illuminate\Support\Facades\Schema::hasColumn('vendors', 'is_active')) {
+                $activeVendors = (clone $vendorBase)->where('is_active', true)->count();
+                $inactiveVendors = (clone $vendorBase)->where('is_active', false)->count();
+            } elseif (\Illuminate\Support\Facades\Schema::hasColumn('vendors', 'status')) {
+                $activeVendors = (clone $vendorBase)->where('status', 'active')->count();
+                $inactiveVendors = (clone $vendorBase)->where('status', '!=', 'active')->count();
+            } else {
+                $activeVendors = $totalVendors;
+            }
+            $newVendors = (clone $vendorBase)->where('created_at', '>=', $monthStart)->count();
+        }
+
+        // 3. Real Spending Analysis (YTD Bills vs Active Budgets)
+        $ytdSpending = (float) Bill::where('school_id', $schoolId)
+            ->whereYear('bill_date', $currentYear)
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhereNotIn('status', ['cancelled', 'void']);
+            })
+            ->sum('total_amount');
+
+        $budgetAllocated = 0.0;
+        if (\Illuminate\Support\Facades\Schema::hasTable('budgets')) {
+            $budgetAllocated = (float) DB::table('budgets')
+                ->where('school_id', $schoolId)
+                ->whereIn('status', ['active', 'approved'])
+                ->sum('total_budgeted');
+        }
+        $remainingBudget = max(0.0, $budgetAllocated - $ytdSpending);
+
+        // 4. Real Procurement Activities (Quotations, Purchase Orders, GRVs)
+        $quotesReceived = \Illuminate\Support\Facades\Schema::hasTable('procurement_quotations')
+            ? DB::table('procurement_quotations')->where('school_id', $schoolId)->count()
+            : 0;
+        $purchaseOrdersTotal = \Illuminate\Support\Facades\Schema::hasTable('purchase_orders')
+            ? DB::table('purchase_orders')->where('school_id', $schoolId)->count()
+            : 0;
+        $pendingOrders = \Illuminate\Support\Facades\Schema::hasTable('purchase_orders')
+            ? DB::table('purchase_orders')->where('school_id', $schoolId)->whereNotIn('status', ['received', 'completed', 'cancelled', 'closed'])->count()
+            : 0;
+        $deliveriesReceived = \Illuminate\Support\Facades\Schema::hasTable('goods_received_vouchers')
+            ? DB::table('goods_received_vouchers')->where('school_id', $schoolId)->count()
+            : 0;
+
+        // 5. Real Projects Summary
+        $projects = Project::where('school_id', $schoolId)->get();
+        $activeProjects = $projects->whereIn('status', ['active', 'in_progress', 'approved']);
+
         $stats = [
             'procurement_overview' => [
-                'total_requests' => 23,
-                'pending_approval' => 8,
-                'in_progress' => 12,
-                'completed' => 3,
+                'total_requests' => $totalRequests,
+                'pending_approval' => $pendingApproval,
+                'in_progress' => $inProgress,
+                'completed' => $completed,
             ],
             'vendor_management' => [
-                'active_vendors' => 45,
-                'new_vendors' => 8,
-                'blacklisted_vendors' => 2,
+                'total_vendors' => $totalVendors,
+                'active_vendors' => $activeVendors,
+                'new_vendors' => $newVendors,
+                'inactive_vendors' => $inactiveVendors,
             ],
             'spending_analysis' => [
-                'ytd_spending' => 125000,
-                'budget_allocated' => 200000,
-                'remaining_budget' => 75000,
+                'ytd_spending' => $ytdSpending,
+                'budget_allocated' => $budgetAllocated,
+                'remaining_budget' => $remainingBudget,
             ],
             'recent_activities' => [
-                'quotes_received' => 15,
-                'contracts_signed' => 5,
-                'deliveries_received' => 8,
+                'quotes_received' => $quotesReceived,
+                'purchase_orders' => $purchaseOrdersTotal,
+                'deliveries_received' => $deliveriesReceived,
+                'pending_orders' => $pendingOrders,
+            ],
+            'projects' => [
+                'active_count' => $activeProjects->count(),
+                'procurement_needed' => $activeProjects->where('total_spent', '<', 1)->count(),
+                'procurement_complete' => $projects->where('status', 'completed')->count(),
+                'total_budget' => (float) $projects->sum('budget_amount'),
+                'procurement_spent' => (float) $projects->sum('total_spent'),
             ],
         ];
 
