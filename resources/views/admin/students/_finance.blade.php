@@ -94,7 +94,73 @@
                 </a>
             @endif
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+            @php
+                $reminderSchool = $school ?? $student->school ?? auth()->user()?->school;
+                $reminderSchoolName = $reminderSchool?->display_name ?: ($reminderSchool?->name ?? 'School');
+                $primaryGuardian = ($student->guardians ?? collect())->first(fn ($g) => (bool) ($g->pivot?->is_primary ?? false))
+                    ?? ($student->guardians ?? collect())->first();
+                $rawPhone = preg_replace('/[^0-9]/', '', (string) ($primaryGuardian?->phone ?? ''));
+                if (str_starts_with($rawPhone, '0') && strlen($rawPhone) === 10) {
+                    $waPhone = '263' . substr($rawPhone, 1);
+                } else {
+                    $waPhone = $rawPhone;
+                }
+                $studentFullName = trim($student->first_name . ' ' . $student->last_name);
+                $studentFormClass = trim(($student->getRawOriginal('grade') ?? '') . ' ' . ($student->getRawOriginal('class_name') ?? ''));
+                $bankRef = $student->admission_number
+                    ? ($student->admission_number . ' ' . strtoupper($student->last_name))
+                    : strtoupper($studentFullName);
+                $waLines = [
+                    "Dear " . ($primaryGuardian ? trim($primaryGuardian->first_name . ' ' . $primaryGuardian->last_name) : 'Parent/Guardian') . ",",
+                    "",
+                    "Greetings from {$reminderSchoolName}.",
+                    "Fee Account Summary for *{$studentFullName}*" . ($studentFormClass !== '' ? " ({$studentFormClass})" : '') . ($student->admission_number ? " [Adm #: {$student->admission_number}]" : '') . ":",
+                    $balance > 0.005
+                        ? "• Current Outstanding Balance: *$" . number_format($balance, 2) . "*"
+                        : "• Current Account Status: *Cleared ($0.00)*",
+                ];
+                if ($balance > 0.005) {
+                    $waLines[] = "";
+                    if (!empty($reminderSchool?->bank_name) || !empty($reminderSchool?->bank_account_number)) {
+                        $waLines[] = "Bank Details:";
+                        if (!empty($reminderSchool?->bank_name)) {
+                            $waLines[] = "• Bank: {$reminderSchool->bank_name}";
+                        }
+                        if (!empty($reminderSchool?->bank_account_name)) {
+                            $waLines[] = "• Account Name: {$reminderSchool->bank_account_name}";
+                        }
+                        if (!empty($reminderSchool?->bank_account_number)) {
+                            $waLines[] = "• Account Number: {$reminderSchool->bank_account_number}";
+                        }
+                    }
+                    $waLines[] = "• Please use Reference: *{$bankRef}*";
+                    $waLines[] = "";
+                    $waLines[] = "Thank you for your continued support.";
+                }
+                $waUrl = 'https://wa.me/' . $waPhone . '?text=' . rawurlencode(implode("\n", $waLines));
+            @endphp
+            <a href="{{ $waUrl }}"
+               target="_blank"
+               rel="noopener noreferrer"
+               title="{{ $waPhone ? 'Open WhatsApp reminder for ' . ($primaryGuardian?->phone ?? '') : 'Open WhatsApp with pre-filled fee reminder message' }}"
+               class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition shadow-sm">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+                WhatsApp Reminder
+            </a>
+            @if(!empty($primaryGuardian?->email))
+                <form method="POST" action="{{ route('admin.students.statement.email', $student) }}" class="inline" onsubmit="return confirm('Send PDF fee statement to {{ addslashes($primaryGuardian->email) }}?');">
+                    @csrf
+                    <input type="hidden" name="academic_year" value="{{ request('statement_year', request('academic_year', date('Y'))) }}">
+                    <input type="hidden" name="term" value="{{ request('statement_term', request('term')) }}">
+                    <button type="submit"
+                            title="Email PDF fee statement to {{ $primaryGuardian->email }}"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition shadow-sm">
+                        <svg class="w-3.5 h-3.5 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+                        Email Statement
+                    </button>
+                </form>
+            @endif
             <button type="button" 
                     onclick="printStudentStatement()"
                     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition shadow-sm">
