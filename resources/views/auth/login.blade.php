@@ -28,7 +28,24 @@
                 };
             </script>
         @endif
-        <link rel="stylesheet" href="{{ asset('css/erp-design-system.css') }}">
+        <link rel="stylesheet" href="{{ asset('css/erp-design-system.css') }}?v={{ @filemtime(public_path('css/erp-design-system.css')) }}">
+        <script>
+            (function() {
+                try {
+                    var raw = localStorage.getItem('handehigh_ui_prefs');
+                    var p = raw ? JSON.parse(raw) : {};
+                    var mode = p.mode || 'dark';
+                    var resolvedTheme = mode === 'auto'
+                        ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                        : mode;
+                    var html = document.documentElement;
+                    html.setAttribute('data-theme', resolvedTheme);
+                    html.setAttribute('data-accent', p.accent || 'teal');
+                    html.setAttribute('data-font', p.font || 'sans');
+                    html.setAttribute('data-size', p.size || 'standard');
+                } catch (e) {}
+            })();
+        </script>
     </head>
     <body class="erp-login min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center">
         <div class="absolute inset-0 bg-gradient-to-br from-indigo-600/30 via-slate-900 to-emerald-500/20 blur-3xl opacity-60"></div>

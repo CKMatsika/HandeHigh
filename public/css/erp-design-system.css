@@ -251,10 +251,12 @@
     .erp-app .erp-main a[class*="bg-purple-"],
     .erp-app .erp-main button[class*="bg-purple-"],
     .erp-app .erp-main a[class*="bg-blue-"],
-    .erp-app .erp-main button[class*="bg-blue-"] {
-        border: 1px solid #78bfd0;
-        background-color: #78bfd0;
-        color: #071923;
+    .erp-app .erp-main button[class*="bg-blue-"],
+    .erp-app .erp-main a[class*="bg-cyan-"],
+    .erp-app .erp-main button[class*="bg-cyan-"] {
+        border: 1px solid var(--erp-accent);
+        background-color: var(--erp-accent);
+        color: var(--erp-accent-ink, #071923);
         box-shadow: none;
     }
 
@@ -265,37 +267,29 @@
     .erp-app .erp-main a[class*="bg-purple-"]:hover,
     .erp-app .erp-main button[class*="bg-purple-"]:hover,
     .erp-app .erp-main a[class*="bg-blue-"]:hover,
-    .erp-app .erp-main button[class*="bg-blue-"]:hover {
-        background-color: #91d0dd;
-        color: #071923;
+    .erp-app .erp-main button[class*="bg-blue-"]:hover,
+    .erp-app .erp-main a[class*="bg-cyan-"]:hover,
+    .erp-app .erp-main button[class*="bg-cyan-"]:hover {
+        background-color: var(--erp-accent-strong);
+        color: var(--erp-accent-ink, #071923);
     }
 
     .erp-app .erp-main a[class*="bg-emerald-"],
-    .erp-app .erp-main button[class*="bg-emerald-"] {
-        border: 1px solid #78bfd0;
-        background-color: #78bfd0;
-        color: #071923;
+    .erp-app .erp-main button[class*="bg-emerald-"],
+    .erp-app .erp-main a[class*="bg-green-"],
+    .erp-app .erp-main button[class*="bg-green-"] {
+        border: 1px solid var(--erp-accent);
+        background-color: var(--erp-accent);
+        color: var(--erp-accent-ink, #071923);
         box-shadow: none;
     }
 
     .erp-app .erp-main a[class*="bg-emerald-"]:hover,
-    .erp-app .erp-main button[class*="bg-emerald-"]:hover {
-        background-color: #91d0dd;
-        color: #071923;
-    }
-
-    .erp-app .erp-main a[class*="bg-green-"],
-    .erp-app .erp-main button[class*="bg-green-"] {
-        border: 1px solid #78bfd0;
-        background-color: #78bfd0;
-        color: #071923;
-        box-shadow: none;
-    }
-
+    .erp-app .erp-main button[class*="bg-emerald-"]:hover,
     .erp-app .erp-main a[class*="bg-green-"]:hover,
     .erp-app .erp-main button[class*="bg-green-"]:hover {
-        background-color: #91d0dd;
-        color: #071923;
+        background-color: var(--erp-accent-strong);
+        color: var(--erp-accent-ink, #071923);
     }
 
     .erp-app .erp-main table {
@@ -513,5 +507,336 @@
         transition-duration: 0.01ms !important;
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
+    }
+}
+
+
+/* ==========================================================================
+   USER DISPLAY PREFERENCES: TEXT SIZE, FONT FAMILY, ACCENTS & DAYLIGHT MODE
+   ========================================================================== */
+@media screen {
+    /* Text size scaling */
+    html[data-size="compact"] { font-size: 14.5px; }
+    html[data-size="standard"] { font-size: 16px; }
+    html[data-size="large"] { font-size: 18px; }
+
+    /* Font family choices */
+    html[data-font="sans"] .erp-app,
+    html[data-font="sans"] .erp-login {
+        font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    html[data-font="legible"] .erp-app,
+    html[data-font="legible"] .erp-login {
+        font-family: Verdana, Tahoma, "Segoe UI", sans-serif;
+        letter-spacing: 0.01em;
+    }
+    html[data-font="serif"] .erp-app,
+    html[data-font="serif"] .erp-login {
+        font-family: Georgia, Cambria, "Times New Roman", serif;
+    }
+
+    /* Curated Accent Presets (Dark Mode) */
+    html[data-accent="teal"] .erp-app,
+    html[data-accent="teal"] .erp-login {
+        --erp-accent: #78bfd0;
+        --erp-accent-strong: #91d0dd;
+        --erp-accent-ink: #071923;
+    }
+    html[data-accent="royal"] .erp-app,
+    html[data-accent="royal"] .erp-login {
+        --erp-accent: #60a5fa;
+        --erp-accent-strong: #93c5fd;
+        --erp-accent-ink: #081b33;
+    }
+    html[data-accent="emerald"] .erp-app,
+    html[data-accent="emerald"] .erp-login {
+        --erp-accent: #34d399;
+        --erp-accent-strong: #6ee7b7;
+        --erp-accent-ink: #052e1e;
+    }
+    html[data-accent="indigo"] .erp-app,
+    html[data-accent="indigo"] .erp-login {
+        --erp-accent: #818cf8;
+        --erp-accent-strong: #a5b4fc;
+        --erp-accent-ink: #111338;
+    }
+    html[data-accent="slate"] .erp-app,
+    html[data-accent="slate"] .erp-login {
+        --erp-accent: #cbd5e1;
+        --erp-accent-strong: #e2e8f0;
+        --erp-accent-ink: #0f172a;
+    }
+
+    /* ======================================================================
+       DAYLIGHT (LIGHT / OUTDOOR HIGH-CONTRAST) MODE
+       ====================================================================== */
+    html[data-theme="light"] .erp-app,
+    html[data-theme="light"] .erp-login {
+        --erp-canvas: #f1f5f9;
+        --erp-sidebar: #ffffff;
+        --erp-panel: #ffffff;
+        --erp-panel-raised: #f8fafc;
+        --erp-control: #ffffff;
+        --erp-line: #cbd5e1;
+        --erp-line-strong: #94a3b8;
+        --erp-text: #0f172a;
+        --erp-muted: #475569;
+        --erp-subtle: #64748b;
+        --erp-accent: #1d4ed8;
+        --erp-accent-strong: #1e40af;
+        --erp-accent-ink: #ffffff;
+        background: var(--erp-canvas);
+        color: var(--erp-text);
+    }
+
+    html[data-theme="light"][data-accent="teal"] .erp-app,
+    html[data-theme="light"][data-accent="teal"] .erp-login {
+        --erp-accent: #0e7490;
+        --erp-accent-strong: #155e75;
+        --erp-accent-ink: #ffffff;
+    }
+    html[data-theme="light"][data-accent="royal"] .erp-app,
+    html[data-theme="light"][data-accent="royal"] .erp-login {
+        --erp-accent: #1d4ed8;
+        --erp-accent-strong: #1e40af;
+        --erp-accent-ink: #ffffff;
+    }
+    html[data-theme="light"][data-accent="emerald"] .erp-app,
+    html[data-theme="light"][data-accent="emerald"] .erp-login {
+        --erp-accent: #047857;
+        --erp-accent-strong: #065f46;
+        --erp-accent-ink: #ffffff;
+    }
+    html[data-theme="light"][data-accent="indigo"] .erp-app,
+    html[data-theme="light"][data-accent="indigo"] .erp-login {
+        --erp-accent: #4338ca;
+        --erp-accent-strong: #3730a3;
+        --erp-accent-ink: #ffffff;
+    }
+    html[data-theme="light"][data-accent="slate"] .erp-app,
+    html[data-theme="light"][data-accent="slate"] .erp-login {
+        --erp-accent: #1e293b;
+        --erp-accent-strong: #0f172a;
+        --erp-accent-ink: #ffffff;
+    }
+
+    /* Sidebar & Topbar & Footer in Daylight Mode */
+    html[data-theme="light"] .erp-app .erp-sidebar {
+        border-color: #cbd5e1;
+        background: #ffffff;
+        box-shadow: 4px 0 18px rgb(15 23 42 / 6%);
+    }
+    html[data-theme="light"] .erp-app .erp-sidebar > div:first-child,
+    html[data-theme="light"] .erp-app .erp-sidebar > div:last-child {
+        border-color: #e2e8f0;
+        background: #ffffff;
+    }
+    html[data-theme="light"] .erp-app .erp-sidebar nav a,
+    html[data-theme="light"] .erp-app .erp-sidebar nav button {
+        color: #334155;
+    }
+    html[data-theme="light"] .erp-app .erp-sidebar nav a:hover,
+    html[data-theme="light"] .erp-app .erp-sidebar nav button:hover {
+        border-color: #cbd5e1;
+        background: #f1f5f9;
+        color: #0f172a;
+    }
+    html[data-theme="light"] .erp-app .erp-sidebar nav a[class*="bg-slate-800"],
+    html[data-theme="light"] .erp-app .erp-sidebar nav a[class~="bg-indigo-500"],
+    html[data-theme="light"] .erp-app .erp-sidebar nav a[class~="bg-emerald-600"] {
+        border-color: #cbd5e1;
+        border-left: 3px solid var(--erp-accent);
+        background: #eff6ff;
+        color: #0f172a;
+    }
+    html[data-theme="light"] .erp-app .erp-sidebar nav a svg,
+    html[data-theme="light"] .erp-app .erp-sidebar nav button > svg:last-child {
+        color: #475569;
+    }
+    html[data-theme="light"] .erp-app .erp-topbar {
+        border-color: #cbd5e1;
+        background: #ffffff;
+        box-shadow: 0 1px 6px rgb(15 23 42 / 5%);
+    }
+    html[data-theme="light"] .erp-app .erp-footer {
+        border-color: #cbd5e1;
+        background: #ffffff;
+    }
+    html[data-theme="light"] .erp-app .erp-footer p {
+        color: #475569;
+    }
+
+    /* Headings & General Text in Daylight Mode */
+    html[data-theme="light"] .erp-app .erp-main h1,
+    html[data-theme="light"] .erp-app .erp-main h2,
+    html[data-theme="light"] .erp-app .erp-main h3,
+    html[data-theme="light"] .erp-app .erp-main h4,
+    html[data-theme="light"] .erp-app [class*="text-slate-50"],
+    html[data-theme="light"] .erp-app [class*="text-slate-100"],
+    html[data-theme="light"] .erp-app [class*="text-slate-200"],
+    html[data-theme="light"] .erp-app [class*="text-white"]:not([class*="bg-indigo-"]):not([class*="bg-emerald-"]):not([class*="bg-blue-"]):not([class*="bg-cyan-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-violet-"]):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-green-"]) {
+        color: #0f172a;
+    }
+    html[data-theme="light"] .erp-app [class*="text-slate-300"] {
+        color: #1e293b;
+    }
+    html[data-theme="light"] .erp-app [class*="text-slate-400"],
+    html[data-theme="light"] .erp-app [class*="text-slate-500"] {
+        color: #475569;
+    }
+
+    /* Coloured text legibility on light backgrounds */
+    html[data-theme="light"] .erp-app [class*="text-emerald-100"],
+    html[data-theme="light"] .erp-app [class*="text-emerald-200"],
+    html[data-theme="light"] .erp-app [class*="text-emerald-300"],
+    html[data-theme="light"] .erp-app [class*="text-emerald-400"] {
+        color: #047857;
+    }
+    html[data-theme="light"] .erp-app [class*="text-amber-100"],
+    html[data-theme="light"] .erp-app [class*="text-amber-200"],
+    html[data-theme="light"] .erp-app [class*="text-amber-300"],
+    html[data-theme="light"] .erp-app [class*="text-amber-400"] {
+        color: #b45309;
+    }
+    html[data-theme="light"] .erp-app [class*="text-rose-100"],
+    html[data-theme="light"] .erp-app [class*="text-rose-200"],
+    html[data-theme="light"] .erp-app [class*="text-rose-300"],
+    html[data-theme="light"] .erp-app [class*="text-rose-400"] {
+        color: #be123c;
+    }
+    html[data-theme="light"] .erp-app [class*="text-indigo-100"],
+    html[data-theme="light"] .erp-app [class*="text-indigo-200"],
+    html[data-theme="light"] .erp-app [class*="text-indigo-300"],
+    html[data-theme="light"] .erp-app [class*="text-indigo-400"],
+    html[data-theme="light"] .erp-app [class*="text-sky-200"],
+    html[data-theme="light"] .erp-app [class*="text-sky-300"],
+    html[data-theme="light"] .erp-app [class*="text-cyan-200"],
+    html[data-theme="light"] .erp-app [class*="text-cyan-300"],
+    html[data-theme="light"] .erp-app [class*="text-cyan-400"] {
+        color: #1d4ed8;
+    }
+    html[data-theme="light"] .erp-app [class*="text-purple-200"],
+    html[data-theme="light"] .erp-app [class*="text-purple-300"],
+    html[data-theme="light"] .erp-app [class*="text-purple-400"],
+    html[data-theme="light"] .erp-app [class*="text-violet-200"],
+    html[data-theme="light"] .erp-app [class*="text-violet-300"] {
+        color: #6d28d9;
+    }
+
+    /* Dark utility surfaces converted to crisp light panels */
+    html[data-theme="light"] .erp-app [class*="bg-slate-900"],
+    html[data-theme="light"] .erp-app [class*="bg-slate-950"] {
+        background-color: #ffffff;
+    }
+    html[data-theme="light"] .erp-app [class*="bg-slate-800"] {
+        background-color: #e2e8f0;
+        color: #0f172a;
+    }
+    html[data-theme="light"] .erp-app [class*="bg-gradient-to-"] {
+        background-image: none;
+        background-color: #ffffff;
+    }
+    html[data-theme="light"] .erp-app [class*="bg-emerald-950"],
+    html[data-theme="light"] .erp-app [class*="bg-emerald-900"] {
+        background-color: #ecfdf5;
+    }
+    html[data-theme="light"] .erp-app [class*="bg-amber-950"],
+    html[data-theme="light"] .erp-app [class*="bg-amber-900"] {
+        background-color: #fffbeb;
+    }
+    html[data-theme="light"] .erp-app [class*="bg-rose-950"],
+    html[data-theme="light"] .erp-app [class*="bg-rose-900"] {
+        background-color: #fff1f2;
+    }
+    html[data-theme="light"] .erp-app [class*="bg-indigo-950"],
+    html[data-theme="light"] .erp-app [class*="bg-cyan-950"],
+    html[data-theme="light"] .erp-app [class*="bg-sky-950"],
+    html[data-theme="light"] .erp-app [class*="bg-violet-950"] {
+        background-color: #eff6ff;
+    }
+    html[data-theme="light"] .erp-app [class*="border-slate-800"],
+    html[data-theme="light"] .erp-app [class*="border-slate-700"] {
+        border-color: #cbd5e1;
+    }
+    html[data-theme="light"] .erp-app [class*="divide-slate-800"] > :not([hidden]) ~ :not([hidden]) {
+        border-color: #e2e8f0;
+    }
+
+    /* Tables in Daylight Mode */
+    html[data-theme="light"] .erp-app .erp-main table {
+        color: #0f172a;
+    }
+    html[data-theme="light"] .erp-app .erp-main table thead {
+        background-color: #f8fafc;
+    }
+    html[data-theme="light"] .erp-app .erp-main table thead th {
+        border-color: #cbd5e1;
+        color: #334155;
+    }
+    html[data-theme="light"] .erp-app .erp-main table tbody td {
+        border-color: #e2e8f0;
+        color: #0f172a;
+    }
+    html[data-theme="light"] .erp-app .erp-main table tbody tr:hover td {
+        background-color: #f8fafc;
+    }
+
+    /* Form Controls & Date Pickers in Daylight Mode */
+    html[data-theme="light"] .erp-app .erp-main input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]),
+    html[data-theme="light"] .erp-app .erp-main select,
+    html[data-theme="light"] .erp-app .erp-main textarea,
+    html[data-theme="light"] .erp-login input:not([type="checkbox"]) {
+        border-color: #94a3b8;
+        background-color: #ffffff;
+        color: #0f172a;
+    }
+    html[data-theme="light"] .erp-app .erp-main label {
+        color: #334155;
+    }
+    html[data-theme="light"] .erp-app .erp-main input::placeholder,
+    html[data-theme="light"] .erp-app .erp-main textarea::placeholder {
+        color: #64748b;
+    }
+    html[data-theme="light"] .erp-app input[type="date"],
+    html[data-theme="light"] .erp-app input[type="datetime-local"],
+    html[data-theme="light"] .erp-app input[type="month"],
+    html[data-theme="light"] .erp-app input[type="week"],
+    html[data-theme="light"] .erp-app input[type="time"] {
+        color-scheme: light;
+    }
+    html[data-theme="light"] .erp-app input[type="date"]::-webkit-calendar-picker-indicator,
+    html[data-theme="light"] .erp-app input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+    html[data-theme="light"] .erp-app input[type="month"]::-webkit-calendar-picker-indicator,
+    html[data-theme="light"] .erp-app input[type="week"]::-webkit-calendar-picker-indicator,
+    html[data-theme="light"] .erp-app input[type="time"]::-webkit-calendar-picker-indicator {
+        filter: none;
+        opacity: 0.85;
+    }
+
+    /* Links & Login card in Daylight Mode */
+    html[data-theme="light"] .erp-app .erp-main a:not([class*="bg-"]):not([class*="text-"]):not([class*="border-"]) {
+        color: var(--erp-accent);
+    }
+    html[data-theme="light"] .erp-login > div.relative > div.rounded-2xl {
+        background: #ffffff;
+        border-color: #cbd5e1;
+        box-shadow: 0 12px 36px rgb(15 23 42 / 10%);
+    }
+    html[data-theme="light"] .erp-login [class*="text-slate-100"],
+    html[data-theme="light"] .erp-login [class*="text-slate-200"],
+    html[data-theme="light"] .erp-login h1 {
+        color: #0f172a;
+    }
+    html[data-theme="light"] .erp-login [class*="text-slate-300"],
+    html[data-theme="light"] .erp-login [class*="text-slate-400"] {
+        color: #475569;
+    }
+    html[data-theme="light"] .erp-login button[type="submit"] {
+        background: var(--erp-accent);
+        border-color: var(--erp-accent);
+        color: #ffffff;
+    }
+    html[data-theme="light"] .erp-login button[type="submit"]:hover {
+        background: var(--erp-accent-strong);
     }
 }

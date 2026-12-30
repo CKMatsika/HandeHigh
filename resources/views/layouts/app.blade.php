@@ -32,6 +32,23 @@
         @endif
         @stack('styles')
         <link rel="stylesheet" href="{{ asset('css/erp-design-system.css') }}?v={{ @filemtime(public_path('css/erp-design-system.css')) }}">
+        <script>
+            (function() {
+                try {
+                    var raw = localStorage.getItem('handehigh_ui_prefs');
+                    var p = raw ? JSON.parse(raw) : {};
+                    var mode = p.mode || 'dark';
+                    var resolvedTheme = mode === 'auto'
+                        ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                        : mode;
+                    var html = document.documentElement;
+                    html.setAttribute('data-theme', resolvedTheme);
+                    html.setAttribute('data-accent', p.accent || 'teal');
+                    html.setAttribute('data-font', p.font || 'sans');
+                    html.setAttribute('data-size', p.size || 'standard');
+                } catch (e) {}
+            })();
+        </script>
     </head>
     <body class="erp-app min-h-screen bg-slate-950 text-slate-100 antialiased">
         <div class="erp-shell min-h-screen flex bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
@@ -893,7 +910,14 @@
                         </div>
                     </div>
                     @if($user)
-                        <div class="flex items-center gap-3">
+                        <div class="flex items-center gap-2 sm:gap-3">
+                            <button type="button" id="erpThemeQuickToggle" class="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 transition" title="Switch between Daylight (Light) and Dark mode">
+                                <span id="erpThemeQuickIcon" aria-hidden="true">☀️</span>
+                                <span id="erpThemeQuickLabel" class="hidden sm:inline">Daylight</span>
+                            </button>
+                            <button type="button" id="erpDisplayPrefsBtn" class="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800 transition" title="Display, Theme, Color & Font Preferences">
+                                <span>Aa</span>
+                            </button>
                             <button type="button" id="pwaInstallBtn" class="hidden items-center gap-1.5 rounded-full border border-indigo-500/60 bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-600/40 transition" title="Install Hande High School App icon on this device">
                                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                 <span>Install App</span>
@@ -1185,6 +1209,173 @@
                     deferredPrompt = null;
                 });
             })();
+
+            // User Display Preferences (Daylight/Dark, Accent Color, Font Style, Text Size)
+            (function() {
+                var KEY = 'handehigh_ui_prefs';
+                var defaults = { mode: 'dark', accent: 'teal', font: 'sans', size: 'standard' };
+
+                function loadPrefs() {
+                    try {
+                        var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+                        return Object.assign({}, defaults, saved);
+                    } catch (e) {
+                        return Object.assign({}, defaults);
+                    }
+                }
+
+                function resolveTheme(mode) {
+                    if (mode === 'auto') {
+                        return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+                    }
+                    return mode === 'light' ? 'light' : 'dark';
+                }
+
+                function applyPrefs(prefs) {
+                    var resolved = resolveTheme(prefs.mode);
+                    var html = document.documentElement;
+                    html.setAttribute('data-theme', resolved);
+                    html.setAttribute('data-accent', prefs.accent || 'teal');
+                    html.setAttribute('data-font', prefs.font || 'sans');
+                    html.setAttribute('data-size', prefs.size || 'standard');
+
+                    var quickIcon = document.getElementById('erpThemeQuickIcon');
+                    var quickLabel = document.getElementById('erpThemeQuickLabel');
+                    if (quickIcon && quickLabel) {
+                        if (resolved === 'light') {
+                            quickIcon.textContent = '🌙';
+                            quickLabel.textContent = 'Dark';
+                        } else {
+                            quickIcon.textContent = '☀️';
+                            quickLabel.textContent = 'Daylight';
+                        }
+                    }
+
+                    document.querySelectorAll('[data-pref-group]').forEach(function(btn) {
+                        var g = btn.getAttribute('data-pref-group');
+                        var v = btn.getAttribute('data-pref-val');
+                        var active = prefs[g] === v;
+                        btn.style.outline = active ? '2px solid var(--erp-accent)' : 'none';
+                        btn.style.fontWeight = active ? '700' : '500';
+                    });
+                }
+
+                function savePrefs(prefs) {
+                    try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch (e) {}
+                    applyPrefs(prefs);
+                }
+
+                document.addEventListener('DOMContentLoaded', function() {
+                    var prefs = loadPrefs();
+                    applyPrefs(prefs);
+
+                    var quickBtn = document.getElementById('erpThemeQuickToggle');
+                    if (quickBtn) {
+                        quickBtn.addEventListener('click', function() {
+                            var current = loadPrefs();
+                            var nextMode = resolveTheme(current.mode) === 'light' ? 'dark' : 'light';
+                            current.mode = nextMode;
+                            savePrefs(current);
+                        });
+                    }
+
+                    var modal = document.getElementById('erpDisplayPrefsModal');
+                    var openBtn = document.getElementById('erpDisplayPrefsBtn');
+                    var closeBtn = document.getElementById('erpDisplayPrefsClose');
+                    var doneBtn = document.getElementById('erpDisplayPrefsDone');
+                    var resetBtn = document.getElementById('erpDisplayPrefsReset');
+
+                    function openModal() {
+                        if (!modal) return;
+                        applyPrefs(loadPrefs());
+                        modal.classList.remove('hidden');
+                        modal.classList.add('flex');
+                    }
+                    function closeModal() {
+                        if (!modal) return;
+                        modal.classList.add('hidden');
+                        modal.classList.remove('flex');
+                    }
+
+                    if (openBtn) openBtn.addEventListener('click', openModal);
+                    if (closeBtn) closeBtn.addEventListener('click', closeModal);
+                    if (doneBtn) doneBtn.addEventListener('click', closeModal);
+                    if (modal) modal.addEventListener('click', function(e) { if (e.target === modal) closeModal(); });
+                    if (resetBtn) resetBtn.addEventListener('click', function() { savePrefs(Object.assign({}, defaults)); });
+
+                    document.querySelectorAll('[data-pref-group]').forEach(function(btn) {
+                        btn.addEventListener('click', function() {
+                            var current = loadPrefs();
+                            current[btn.getAttribute('data-pref-group')] = btn.getAttribute('data-pref-val');
+                            savePrefs(current);
+                        });
+                    });
+
+                    if (window.matchMedia) {
+                        window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', function() {
+                            var current = loadPrefs();
+                            if (current.mode === 'auto') applyPrefs(current);
+                        });
+                    }
+                });
+            })();
         </script>
+
+        <div id="erpDisplayPrefsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+            <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4">
+                <div class="flex items-start justify-between gap-3">
+                    <div>
+                        <h3 class="text-base font-semibold text-slate-100">Display &amp; Theme Preferences</h3>
+                        <p class="mt-0.5 text-xs text-slate-400">Saved on this device. Switch to Daylight mode for outdoor readability.</p>
+                    </div>
+                    <button type="button" id="erpDisplayPrefsClose" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100" aria-label="Close">✕</button>
+                </div>
+
+                <div class="space-y-3 text-xs">
+                    <div>
+                        <div class="font-semibold text-slate-300 mb-1.5">Theme Mode</div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button" data-pref-group="mode" data-pref-val="light" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">☀️ Daylight</button>
+                            <button type="button" data-pref-group="mode" data-pref-val="dark" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">🌙 Midnight</button>
+                            <button type="button" data-pref-group="mode" data-pref-val="auto" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">💻 Auto</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="font-semibold text-slate-300 mb-1.5">Accent Colour</div>
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            <button type="button" data-pref-group="accent" data-pref-val="royal" class="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100"><span class="h-3 w-3 rounded-full" style="background:#1d4ed8"></span>Hande Royal</button>
+                            <button type="button" data-pref-group="accent" data-pref-val="teal" class="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100"><span class="h-3 w-3 rounded-full" style="background:#0e7490"></span>Ocean Teal</button>
+                            <button type="button" data-pref-group="accent" data-pref-val="emerald" class="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100"><span class="h-3 w-3 rounded-full" style="background:#047857"></span>Emerald</button>
+                            <button type="button" data-pref-group="accent" data-pref-val="indigo" class="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100"><span class="h-3 w-3 rounded-full" style="background:#4338ca"></span>Indigo</button>
+                            <button type="button" data-pref-group="accent" data-pref-val="slate" class="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100"><span class="h-3 w-3 rounded-full" style="background:#334155"></span>Classic Slate</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="font-semibold text-slate-300 mb-1.5">Font Style</div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button" data-pref-group="font" data-pref-val="sans" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">Modern Sans</button>
+                            <button type="button" data-pref-group="font" data-pref-val="legible" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">Outdoor Clear</button>
+                            <button type="button" data-pref-group="font" data-pref-val="serif" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">Classic Serif</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="font-semibold text-slate-300 mb-1.5">Text Size</div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button" data-pref-group="size" data-pref-val="compact" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">Compact</button>
+                            <button type="button" data-pref-group="size" data-pref-val="standard" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">Standard</button>
+                            <button type="button" data-pref-group="size" data-pref-val="large" class="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-2 text-slate-100">Large</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+                    <button type="button" id="erpDisplayPrefsReset" class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800">Reset Defaults</button>
+                    <button type="button" id="erpDisplayPrefsDone" class="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">Done</button>
+                </div>
+            </div>
+        </div>
     </body>
 </html>
