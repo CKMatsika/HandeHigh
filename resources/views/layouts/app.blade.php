@@ -814,6 +814,21 @@
                         @endif
                     @endif
 
+                    @if($user && $user->hasRole('parent') && ! $user->hasAnyRole(['super-admin', 'school-admin', 'headmaster', 'deputy-headmaster', 'bursar', 'accountant', 'accounts-clerk', 'procurement-officer', 'teacher']))
+                        <!-- Clean Parent-Only Portal Menu -->
+                        <div class="space-y-1">
+                            <div class="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Parent Portal</div>
+                            <a href="{{ route('parent.dashboard') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('parent.dashboard') || request()->routeIs('parent.students.*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
+                                <x-nav-icon name="dashboard" class="text-emerald-400" />
+                                <span>My Children &amp; Fees</span>
+                            </a>
+                            <a href="{{ route('parent.profile') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('parent.profile') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
+                                <x-nav-icon name="users" class="text-sky-400" />
+                                <span>My Profile</span>
+                            </a>
+                        </div>
+                    @endif
+
                     @if($user && $user->hasRole(['teacher', 'super-admin']))
                         <!-- Teacher Portal -->
                         <div class="space-y-1">

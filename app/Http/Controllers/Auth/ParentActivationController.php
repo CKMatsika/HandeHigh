@@ -20,6 +20,22 @@ class ParentActivationController extends Controller
 {
     private const SESSION_KEY = 'parent_activation_verified';
 
+    private const STAFF_ROLES = [
+        'super-admin',
+        'school-admin',
+        'headmaster',
+        'deputy-headmaster',
+        'bursar',
+        'accountant',
+        'accounts-clerk',
+        'procurement-officer',
+        'stores-manager',
+        'stores-person',
+        'teacher',
+        'librarian',
+        'ict-coordinator',
+    ];
+
     public function showForm(Request $request)
     {
         if (Auth::check()) {
@@ -115,10 +131,10 @@ class ParentActivationController extends Controller
                 ->withInput();
         }
 
-        // Check if parent account is already activated (linked active User who does NOT have must_change_password reset)
+        // Check if a dedicated parent-only account is already activated (never reuse staff/admin accounts)
         $existingActiveUser = $matchingGuardians
             ->map(fn (Guardian $g) => $g->user)
-            ->filter(fn ($u) => $u && $u->is_active && ! $u->must_change_password)
+            ->filter(fn ($u) => $u && $u->is_active && ! $u->must_change_password && ! $u->hasAnyRole(self::STAFF_ROLES))
             ->first();
 
         if ($existingActiveUser) {
@@ -170,13 +186,17 @@ class ParentActivationController extends Controller
                 ->whereIn('id', $guardianIds)
                 ->get();
 
-            // Reuse existing linked user if admin reset it, or find by phone, or create fresh
-            $user = $guardians->map(fn (Guardian $g) => $g->user)->filter()->first();
+            // Reuse ONLY an existing parent-only user (NEVER overwrite or attach to a staff/admin account!)
+            $user = $guardians
+                ->map(fn (Guardian $g) => $g->user)
+                ->filter(fn ($u) => $u && ! $u->hasAnyRole(self::STAFF_ROLES))
+                ->first();
 
             if (! $user) {
                 $user = User::where('school_id', $schoolId)
                     ->whereIn('phone', PhoneNormalizer::variants($canonicalPhone))
-                    ->first();
+                    ->get()
+                    ->first(fn (User $u) => ! $u->hasAnyRole(self::STAFF_ROLES));
             }
 
             $requestedEmail = trim((string) ($validated['email'] ?? ($verified['email'] ?? '')));
