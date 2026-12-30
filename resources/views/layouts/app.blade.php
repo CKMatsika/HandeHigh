@@ -911,6 +911,13 @@
                     </div>
                     @if($user)
                         <div class="flex items-center gap-2 sm:gap-3">
+                            @if($user->hasAnyRole(['super-admin', 'school-admin', 'headmaster', 'deputy-headmaster', 'bursar', 'accountant', 'accounts-clerk', 'procurement-officer']))
+                                <button type="button" id="erpQuickSearchBtn" class="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition" title="Quick Search Students, Invoices, Receipts & Pages (Ctrl+K)">
+                                    <svg class="w-3.5 h-3.5 shrink-0 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                                    <span class="hidden md:inline">Quick Search…</span>
+                                    <kbd class="hidden lg:inline-block rounded border border-slate-600 px-1.5 py-0.5 text-[10px] font-mono text-slate-400">Ctrl K</kbd>
+                                </button>
+                            @endif
                             <button type="button" id="erpThemeQuickToggle" class="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 transition" title="Switch between Daylight (Light) and Dark mode">
                                 <span id="erpThemeQuickIcon" aria-hidden="true">☀️</span>
                                 <span id="erpThemeQuickLabel" class="hidden sm:inline">Daylight</span>
@@ -1377,5 +1384,247 @@
                 </div>
             </div>
         </div>
+
+        @if($user && $user->hasAnyRole(['super-admin', 'school-admin', 'headmaster', 'deputy-headmaster', 'bursar', 'accountant', 'accounts-clerk', 'procurement-officer']))
+            <div id="erpQuickSearchModal" class="fixed inset-0 z-50 hidden items-start justify-center bg-slate-950/75 p-4 pt-12 sm:pt-20 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Quick Search">
+                <div class="w-full max-w-2xl rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden">
+                    <div class="flex items-center gap-3 border-b border-slate-800 px-4 py-3">
+                        <svg class="w-4 h-4 shrink-0 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                        <input type="text" id="erpQuickSearchInput" autocomplete="off" spellcheck="false"
+                               placeholder="Search student name, admission #, invoice #, receipt #, or jump to a page…"
+                               class="w-full bg-transparent border-0 text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-0" style="min-height:auto;border:none;outline:none;box-shadow:none;">
+                        <button type="button" id="erpQuickSearchClose" class="rounded-md border border-slate-700 px-2 py-0.5 text-[11px] font-mono text-slate-400 hover:bg-slate-800">ESC</button>
+                    </div>
+                    <div id="erpQuickSearchResults" class="max-h-[65vh] overflow-y-auto p-3 space-y-3 text-xs">
+                        <p class="px-2 py-4 text-center text-slate-400">Type at least 2 characters to search students, invoices, receipts, or pages.</p>
+                    </div>
+                    <div class="flex items-center justify-between border-t border-slate-800 px-4 py-2 text-[11px] text-slate-400">
+                        <span>Tip: Use <kbd class="font-mono">↑</kbd> <kbd class="font-mono">↓</kbd> and <kbd class="font-mono">Enter</kbd> to jump quickly</span>
+                        <span id="erpQuickSearchStatus"></span>
+                    </div>
+                </div>
+            </div>
+            <script>
+                (function() {
+                    var RECENT_KEY = 'handehigh_recent_items_v1';
+                    var endpoint = @json(route('admin.quick-search'));
+                    var timer = null;
+                    var controller = null;
+                    var activeIdx = -1;
+
+                    function escHtml(s) {
+                        return String(s || '').replace(/[&<>"']/g, function(c) {
+                            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+                        });
+                    }
+
+                    function getRecent() {
+                        try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]').slice(0, 6); } catch (e) { return []; }
+                    }
+
+                    function saveRecent(label, meta, url) {
+                        try {
+                            var list = getRecent().filter(function(x) { return x.url !== url; });
+                            list.unshift({ label: label, meta: meta, url: url });
+                            localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6)));
+                        } catch (e) {}
+                    }
+
+                    function getSidebarPages() {
+                        var pages = [];
+                        var seen = {};
+                        document.querySelectorAll('#erpSidebar nav a[href]').forEach(function(a) {
+                            var href = a.getAttribute('href');
+                            var title = (a.textContent || '').replace(/\s+/g, ' ').trim();
+                            if (!href || href === '#' || !title || seen[href]) return;
+                            seen[href] = true;
+                            pages.push({ title: title, url: href });
+                        });
+                        return pages;
+                    }
+
+                    document.addEventListener('DOMContentLoaded', function() {
+                        var modal = document.getElementById('erpQuickSearchModal');
+                        var input = document.getElementById('erpQuickSearchInput');
+                        var resultsEl = document.getElementById('erpQuickSearchResults');
+                        var statusEl = document.getElementById('erpQuickSearchStatus');
+                        var openBtn = document.getElementById('erpQuickSearchBtn');
+                        var closeBtn = document.getElementById('erpQuickSearchClose');
+                        if (!modal || !input || !resultsEl) return;
+
+                        var sidebarPages = getSidebarPages();
+
+                        function setActive(idx) {
+                            var items = resultsEl.querySelectorAll('a[data-qs-item]');
+                            if (!items.length) { activeIdx = -1; return; }
+                            activeIdx = ((idx % items.length) + items.length) % items.length;
+                            items.forEach(function(el, i) {
+                                el.style.outline = i === activeIdx ? '2px solid var(--erp-accent)' : 'none';
+                                if (i === activeIdx) el.scrollIntoView({ block: 'nearest' });
+                            });
+                        }
+
+                        function renderEmptyState() {
+                            var recent = getRecent();
+                            var html = '';
+                            if (recent.length) {
+                                html += '<div><div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Recently Visited</div><div class="space-y-1">';
+                                recent.forEach(function(r) {
+                                    html += '<a data-qs-item href="' + escHtml(r.url) + '" class="flex items-center justify-between rounded-lg px-3 py-2 hover:bg-slate-800/80 transition">'
+                                        + '<span class="font-medium text-slate-100">' + escHtml(r.label) + '</span>'
+                                        + '<span class="text-[11px] text-slate-400">' + escHtml(r.meta || '') + '</span></a>';
+                                });
+                                html += '</div></div>';
+                            }
+                            if (sidebarPages.length) {
+                                html += '<div><div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Quick Pages</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1">';
+                                sidebarPages.slice(0, 8).forEach(function(p) {
+                                    html += '<a data-qs-item href="' + escHtml(p.url) + '" class="rounded-lg px-3 py-2 text-slate-200 hover:bg-slate-800/80 transition truncate">' + escHtml(p.title) + '</a>';
+                                });
+                                html += '</div></div>';
+                            }
+                            resultsEl.innerHTML = html || '<p class="px-2 py-4 text-center text-slate-400">Type to search students, invoices, receipts, or pages.</p>';
+                            statusEl.textContent = '';
+                            activeIdx = -1;
+                        }
+
+                        function renderResults(q, data) {
+                            var qLower = q.toLowerCase();
+                            var matchedPages = sidebarPages.filter(function(p) { return p.title.toLowerCase().indexOf(qLower) !== -1; }).slice(0, 5);
+                            var html = '';
+
+                            if (data.students && data.students.length) {
+                                html += '<div><div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Students</div><div class="space-y-1">';
+                                data.students.forEach(function(s) {
+                                    html += '<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/70 transition">'
+                                        + '<a data-qs-item data-qs-label="' + escHtml(s.name) + '" data-qs-meta="' + escHtml(s.meta) + '" href="' + escHtml(s.url) + '" class="min-w-0 flex-1">'
+                                        + '<div class="font-semibold text-slate-100 truncate">' + escHtml(s.name) + '</div>'
+                                        + '<div class="text-[11px] text-slate-400 truncate">' + escHtml(s.meta) + '</div></a>'
+                                        + '<div class="flex items-center gap-1.5 shrink-0">'
+                                        + '<a href="' + escHtml(s.finance_url) + '" class="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700">Finance</a>'
+                                        + '<a href="' + escHtml(s.statement_url) + '" class="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700">Statement</a>'
+                                        + '</div></div>';
+                                });
+                                html += '</div></div>';
+                            }
+
+                            if (data.invoices && data.invoices.length) {
+                                html += '<div><div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Invoices</div><div class="space-y-1">';
+                                data.invoices.forEach(function(inv) {
+                                    html += '<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/70 transition">'
+                                        + '<a data-qs-item data-qs-label="' + escHtml(inv.number) + '" data-qs-meta="' + escHtml(inv.student) + '" href="' + escHtml(inv.url) + '" class="min-w-0 flex-1">'
+                                        + '<div class="font-semibold text-slate-100 truncate">' + escHtml(inv.number) + ' · ' + escHtml(inv.student) + '</div>'
+                                        + '<div class="text-[11px] text-slate-400 truncate">' + escHtml(inv.period) + ' · Total $' + escHtml(inv.total) + ' · Balance $' + escHtml(inv.balance) + ' (' + escHtml(inv.status) + ')</div></a>'
+                                        + (inv.pay_url ? '<a href="' + escHtml(inv.pay_url) + '" class="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 shrink-0">Pay</a>' : '')
+                                        + '</div>';
+                                });
+                                html += '</div></div>';
+                            }
+
+                            if (data.receipts && data.receipts.length) {
+                                html += '<div><div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Receipts</div><div class="space-y-1">';
+                                data.receipts.forEach(function(r) {
+                                    html += '<a data-qs-item data-qs-label="' + escHtml(r.number) + '" data-qs-meta="' + escHtml(r.customer) + '" href="' + escHtml(r.url) + '" class="flex items-center justify-between gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/70 transition">'
+                                        + '<div class="min-w-0"><div class="font-semibold text-slate-100 truncate">' + escHtml(r.number) + ' · ' + escHtml(r.customer) + '</div>'
+                                        + '<div class="text-[11px] text-slate-400">' + escHtml(r.date) + '</div></div>'
+                                        + '<span class="font-semibold text-emerald-400 shrink-0">$' + escHtml(r.total) + '</span></a>';
+                                });
+                                html += '</div></div>';
+                            }
+
+                            if (matchedPages.length) {
+                                html += '<div><div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Pages</div><div class="space-y-1">';
+                                matchedPages.forEach(function(p) {
+                                    html += '<a data-qs-item data-qs-label="' + escHtml(p.title) + '" data-qs-meta="Page" href="' + escHtml(p.url) + '" class="block rounded-lg px-3 py-2 text-slate-200 hover:bg-slate-800/70 transition">' + escHtml(p.title) + '</a>';
+                                });
+                                html += '</div></div>';
+                            }
+
+                            resultsEl.innerHTML = html || '<p class="px-2 py-6 text-center text-slate-400">No matches found for &ldquo;' + escHtml(q) + '&rdquo;.</p>';
+                            activeIdx = -1;
+                        }
+
+                        function openModal() {
+                            modal.classList.remove('hidden');
+                            modal.classList.add('flex');
+                            input.value = '';
+                            renderEmptyState();
+                            setTimeout(function() { input.focus(); }, 20);
+                        }
+
+                        function closeModal() {
+                            modal.classList.add('hidden');
+                            modal.classList.remove('flex');
+                            if (controller) { controller.abort(); controller = null; }
+                        }
+
+                        if (openBtn) openBtn.addEventListener('click', openModal);
+                        if (closeBtn) closeBtn.addEventListener('click', closeModal);
+                        modal.addEventListener('click', function(e) { if (e.target === modal) closeModal(); });
+
+                        resultsEl.addEventListener('click', function(e) {
+                            var link = e.target.closest('a[data-qs-item]');
+                            if (link && link.getAttribute('data-qs-label')) {
+                                saveRecent(link.getAttribute('data-qs-label'), link.getAttribute('data-qs-meta'), link.getAttribute('href'));
+                            }
+                        });
+
+                        input.addEventListener('input', function() {
+                            var q = input.value.trim();
+                            clearTimeout(timer);
+                            if (q.length < 2) {
+                                renderEmptyState();
+                                return;
+                            }
+                            statusEl.textContent = 'Searching…';
+                            timer = setTimeout(function() {
+                                if (controller) controller.abort();
+                                controller = new AbortController();
+                                fetch(endpoint + '?q=' + encodeURIComponent(q), {
+                                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                                    signal: controller.signal
+                                })
+                                .then(function(r) { return r.ok ? r.json() : { students: [], invoices: [], receipts: [] }; })
+                                .then(function(data) {
+                                    statusEl.textContent = '';
+                                    renderResults(q, data);
+                                })
+                                .catch(function(err) {
+                                    if (err && err.name === 'AbortError') return;
+                                    statusEl.textContent = 'Search failed';
+                                });
+                            }, 180);
+                        });
+
+                        input.addEventListener('keydown', function(e) {
+                            if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                setActive(activeIdx + 1);
+                            } else if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                setActive(activeIdx <= 0 ? -1 : activeIdx - 1);
+                            } else if (e.key === 'Enter' && activeIdx >= 0) {
+                                var items = resultsEl.querySelectorAll('a[data-qs-item]');
+                                if (items[activeIdx]) {
+                                    e.preventDefault();
+                                    items[activeIdx].click();
+                                }
+                            } else if (e.key === 'Escape') {
+                                closeModal();
+                            }
+                        });
+
+                        document.addEventListener('keydown', function(e) {
+                            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                                e.preventDefault();
+                                if (modal.classList.contains('hidden')) openModal(); else closeModal();
+                            } else if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+                                closeModal();
+                            }
+                        });
+                    });
+                })();
+            </script>
+        @endif
     </body>
 </html>

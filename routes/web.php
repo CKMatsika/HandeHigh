@@ -157,6 +157,7 @@ Route::middleware(['auth'])->group(function () {
         ->prefix('admin')
         ->name('admin.')
         ->group(function () {
+            Route::get('quick-search', [\App\Http\Controllers\Admin\QuickSearchController::class, 'search'])->name('quick-search');
             // School Profile, Identity & Branding Management
             Route::get('funding', [\App\Http\Controllers\Admin\SponsorFundingController::class,'index'])->name('funding.index');
             Route::post('funding/sponsors', [\App\Http\Controllers\Admin\SponsorFundingController::class,'sponsor'])->name('funding.sponsors');
