@@ -275,6 +275,13 @@ Route::middleware(['auth'])->group(function () {
             Route::post('students/{student}/guardians', [\App\Http\Controllers\Admin\StudentGuardianController::class, 'store'])->name('students.guardians.store');
             Route::put('students/{student}/guardians/{guardian}', [\App\Http\Controllers\Admin\StudentGuardianController::class, 'update'])->name('students.guardians.update');
             Route::delete('students/{student}/guardians/{guardian}', [\App\Http\Controllers\Admin\StudentGuardianController::class, 'destroy'])->name('students.guardians.destroy');
+
+            // Standalone Parents & Guardians Management + on-demand search
+            Route::get('guardians', [\App\Http\Controllers\Admin\GuardianController::class, 'index'])->name('guardians.index');
+            Route::get('guardians/search', [\App\Http\Controllers\Admin\GuardianController::class, 'search'])->name('guardians.search');
+            Route::post('guardians', [\App\Http\Controllers\Admin\GuardianController::class, 'store'])->name('guardians.store');
+            Route::put('guardians/{guardian}', [\App\Http\Controllers\Admin\GuardianController::class, 'update'])->name('guardians.update');
+            Route::delete('guardians/{guardian}', [\App\Http\Controllers\Admin\GuardianController::class, 'destroy'])->name('guardians.destroy');
             Route::post('students/{student}/promote', [AdminStudentController::class, 'promote'])->name('students.promote');
             Route::post('students/{student}/demote', [AdminStudentController::class, 'demote'])->name('students.demote');
             Route::get('students/{student}/transfer', [AdminStudentController::class, 'transferForm'])->name('students.transfer-form');

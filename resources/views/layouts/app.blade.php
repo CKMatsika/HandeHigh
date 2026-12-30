@@ -254,6 +254,10 @@
                                     <x-nav-icon name="users" class="text-blue-400" />
                                     <span>Students</span>
                                 </a>
+                                <a href="{{ route('admin.guardians.index') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.guardians.*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
+                                    <x-nav-icon name="users" class="text-amber-400" />
+                                    <span>Parents &amp; Guardians</span>
+                                </a>
                                 <a href="{{ route('admin.enrollments.index') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.enrollments.*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
                                     <x-nav-icon name="user-plus" class="text-emerald-400" />
                                     <span>Enrollments</span>

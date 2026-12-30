@@ -246,8 +246,9 @@ class StudentController extends Controller
             : '';
 
         $students = $query->latest()->paginate(20)->appends($request->query());
+        $holdingStudentsCount = Student::inHolding($school->id)->count();
 
-        return view('admin.students.index', compact('school', 'students', 'gradeOptions', 'classOptions', 'selectedStream'));
+        return view('admin.students.index', compact('school', 'students', 'gradeOptions', 'classOptions', 'selectedStream', 'holdingStudentsCount'));
     }
 
     public function show(Student $student)
@@ -264,13 +265,6 @@ class StudentController extends Controller
         ]);
 
         $activeTab = request('tab', 'overview');
-        $availableGuardians = $activeTab === 'overview'
-            ? Guardian::where('school_id', $school->id)
-                ->select(['id', 'first_name', 'last_name', 'phone', 'email'])
-                ->orderBy('last_name')
-                ->orderBy('first_name')
-                ->get()
-            : collect();
         $currentYear = date('Y');
         $placementYear = (string) ($student->currentEnrollment?->academic_year ?: $currentYear);
         $classes = SchoolClass::where('school_id', $school->id)
@@ -525,7 +519,7 @@ class StudentController extends Controller
 
         return view('admin.students.show', compact(
             'school', 'student', 'activeTab', 'currentYear', 'currentTerm', 
-            'allSubjects', 'dormitories', 'schoolAssets', 'classes', 'availableGuardians',
+            'allSubjects', 'dormitories', 'schoolAssets', 'classes',
             'financeSummary', 'invoices', 'payments', 'creditNotes', 
             'statementData', 'statementYears', 'glEntries', 'studentLedgerEntries'
         ));

@@ -240,20 +240,21 @@
                         </div>
                     </form>
 
-                    <!-- Link Existing Guardian Form -->
+                    <!-- Link Existing Guardian Form (On-demand search — hides unrelated guardians) -->
                     <form id="addGuardianExistingForm" method="POST" action="{{ route('admin.students.guardians.store', $student) }}" class="hidden space-y-3 text-xs">
                         @csrf
                         <input type="hidden" name="mode" value="existing">
+                        <input type="hidden" name="existing_guardian_id" id="selectedExistingGuardianId" required>
                         <div>
-                            <label class="block text-slate-300 mb-1">Select Existing Guardian *</label>
-                            <select name="existing_guardian_id" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
-                                <option value="">Choose a guardian...</option>
-                                @foreach(($availableGuardians ?? collect()) as $ag)
-                                    <option value="{{ $ag->id }}">
-                                        {{ trim($ag->first_name . ' ' . $ag->last_name) }}{{ $ag->phone ? ' · ' . $ag->phone : '' }}
-                                    </option>
-                                @endforeach
-                            </select>
+                            <label class="block text-slate-300 mb-1">Search Existing Parent / Guardian *</label>
+                            <input type="text" id="existingGuardianSearchInput" autocomplete="off"
+                                   placeholder="Type parent name or mobile number (min 2 chars)…"
+                                   class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                            <div id="existingGuardianSelectedPill" class="hidden mt-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-emerald-300 flex items-center justify-between gap-2">
+                                <span id="existingGuardianSelectedText"></span>
+                                <button type="button" onclick="clearSelectedExistingGuardian()" class="text-[11px] underline text-slate-300">Change</button>
+                            </div>
+                            <div id="existingGuardianSearchResults" class="hidden mt-1.5 max-h-44 overflow-y-auto rounded-lg border border-slate-700 bg-slate-950/90 divide-y divide-slate-800"></div>
                         </div>
                         <div>
                             <label class="block text-slate-300 mb-1">Relationship</label>
@@ -271,7 +272,7 @@
                         </label>
                         <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
                             <button type="button" onclick="closeAddGuardianModal()" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800">Cancel</button>
-                            <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-500">Link Guardian</button>
+                            <button type="submit" id="linkExistingGuardianSubmitBtn" disabled class="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed">Link Guardian</button>
                         </div>
                     </form>
                 </div>
@@ -384,6 +385,74 @@
                     m.classList.add('hidden');
                     m.classList.remove('flex');
                 }
+
+                var guardianSearchEndpoint = @json(route('admin.guardians.search'));
+                var guardianSearchTimer = null;
+
+                function selectExistingGuardian(id, label) {
+                    var idInput = document.getElementById('selectedExistingGuardianId');
+                    var pill = document.getElementById('existingGuardianSelectedPill');
+                    var pillText = document.getElementById('existingGuardianSelectedText');
+                    var results = document.getElementById('existingGuardianSearchResults');
+                    var searchInput = document.getElementById('existingGuardianSearchInput');
+                    var submitBtn = document.getElementById('linkExistingGuardianSubmitBtn');
+                    if (idInput) idInput.value = id;
+                    if (pillText) pillText.textContent = label;
+                    if (pill) pill.classList.remove('hidden');
+                    if (results) { results.classList.add('hidden'); results.innerHTML = ''; }
+                    if (searchInput) searchInput.value = '';
+                    if (submitBtn) submitBtn.disabled = false;
+                }
+
+                function clearSelectedExistingGuardian() {
+                    var idInput = document.getElementById('selectedExistingGuardianId');
+                    var pill = document.getElementById('existingGuardianSelectedPill');
+                    var submitBtn = document.getElementById('linkExistingGuardianSubmitBtn');
+                    var searchInput = document.getElementById('existingGuardianSearchInput');
+                    if (idInput) idInput.value = '';
+                    if (pill) pill.classList.add('hidden');
+                    if (submitBtn) submitBtn.disabled = true;
+                    if (searchInput) searchInput.focus();
+                }
+
+                document.addEventListener('DOMContentLoaded', function() {
+                    var searchInput = document.getElementById('existingGuardianSearchInput');
+                    var resultsBox = document.getElementById('existingGuardianSearchResults');
+                    if (!searchInput || !resultsBox) return;
+
+                    searchInput.addEventListener('input', function() {
+                        var q = searchInput.value.trim();
+                        clearTimeout(guardianSearchTimer);
+                        if (q.length < 2) {
+                            resultsBox.classList.add('hidden');
+                            resultsBox.innerHTML = '';
+                            return;
+                        }
+                        guardianSearchTimer = setTimeout(function() {
+                            fetch(guardianSearchEndpoint + '?q=' + encodeURIComponent(q), { headers: { 'Accept': 'application/json' } })
+                                .then(function(r) { return r.json(); })
+                                .then(function(data) {
+                                    var list = data.guardians || [];
+                                    resultsBox.classList.remove('hidden');
+                                    if (!list.length) {
+                                        resultsBox.innerHTML = '<div class="p-3 text-slate-400">No matching parent/guardian found. Use the New Guardian tab instead.</div>';
+                                        return;
+                                    }
+                                    resultsBox.innerHTML = '';
+                                    list.forEach(function(g) {
+                                        var btn = document.createElement('button');
+                                        btn.type = 'button';
+                                        btn.className = 'w-full text-left px-3 py-2 hover:bg-slate-800 transition block';
+                                        var label = g.full_name + ' (' + g.phone + ')';
+                                        btn.innerHTML = '<div class="font-semibold text-slate-100">' + g.full_name.replace(/</g, '&lt;') + '</div>'
+                                            + '<div class="text-[11px] text-slate-400">' + g.phone.replace(/</g, '&lt;') + (g.children ? ' · Children: ' + g.children.replace(/</g, '&lt;') : '') + '</div>';
+                                        btn.addEventListener('click', function() { selectExistingGuardian(g.id, label); });
+                                        resultsBox.appendChild(btn);
+                                    });
+                                });
+                        }, 200);
+                    });
+                });
             </script>
         @endif
 

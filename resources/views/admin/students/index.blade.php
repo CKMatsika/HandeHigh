@@ -12,9 +12,18 @@
             <h1 class="ms-title">Student Management</h1>
             <p class="ms-description">Manage student profiles, class placements and residency.</p>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
+            @if(($holdingStudentsCount ?? 0) > 0)
+                <a href="{{ route('admin.student-reconciliation.hardcopy', ['view' => 'holding']) }}" class="ms-button border border-amber-500/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25">
+                    Holding Area ({{ number_format($holdingStudentsCount) }})
+                </a>
+            @else
+                <a href="{{ route('admin.student-reconciliation.hardcopy', ['view' => 'holding']) }}" class="ms-button ms-button-secondary">
+                    Holding Area (0)
+                </a>
+            @endif
             @can('students.view')
-                <a href="{{ route('admin.students.archived') }}" class="ms-button border border-slate-600 text-slate-200">Archived Students</a>
+                <a href="{{ route('admin.students.archived') }}" class="ms-button ms-button-secondary">Archived Students</a>
             @endcan
             <a href="{{ route('admin.students.create') }}" class="ms-button ms-button-primary">New Student</a>
         </div>
@@ -89,6 +98,17 @@
             </div>
         </form>
     </div>
+
+    @if(request('status') === 'holding')
+        <div class="mb-4 rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="text-amber-200">
+                <strong>Unreconciled Holding Area:</strong> These students were removed from their previous Forms during register reconciliation. Open the Holding Area Manager to reallocate them to their true Form &amp; Stream, mark them Inactive, Archive, or safely Delete them.
+            </div>
+            <a href="{{ route('admin.student-reconciliation.hardcopy', ['view' => 'holding']) }}" class="ms-button ms-button-primary shrink-0">
+                Manage Holding Area (Reallocate / Archive / Delete) →
+            </a>
+        </div>
+    @endif
 
     <!-- Students Table -->
     <div class="ms-table-card">
