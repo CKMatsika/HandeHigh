@@ -21,10 +21,15 @@ class AIFinanceService
     {
         $scores = [];
 
-        // 1. Fee Collection Rate (25 points)
-        $invoices = Invoice::where('school_id', $schoolId)->where('issued_at', '>=', now()->subMonths(6))->get();
-        $totalBilled = $invoices->sum('total_amount');
-        $totalCollected = $totalBilled - $invoices->sum('balance');
+        // 1. Fee Collection Rate (25 points) — SQL aggregate (avoids loading heavy invoice snapshots into RAM)
+        $invoiceTotals = DB::table('invoices')
+            ->where('school_id', $schoolId)
+            ->where('status', '!=', 'cancelled')
+            ->where('issued_at', '>=', now()->subMonths(6)->toDateString())
+            ->selectRaw('COALESCE(SUM(total_amount), 0) as total_billed, COALESCE(SUM(balance), 0) as total_balance')
+            ->first();
+        $totalBilled = (float) ($invoiceTotals->total_billed ?? 0);
+        $totalCollected = max(0.0, $totalBilled - (float) ($invoiceTotals->total_balance ?? 0));
         $collectionRate = $totalBilled > 0 ? ($totalCollected / $totalBilled) * 100 : 0;
         $scores['collection_rate'] = [
             'score' => min(25, ($collectionRate / 100) * 25),
@@ -122,12 +127,13 @@ class AIFinanceService
             ];
         }
 
-        // 2. Overdue invoices
+        // 2. Overdue invoices (select only lightweight columns — exclude school_snapshot JSON)
         $overdueInvoices = Invoice::where('school_id', $schoolId)
+            ->select(['id', 'school_id', 'student_id', 'number', 'balance', 'due_date', 'status'])
             ->where('balance', '>', 0)
-            ->where('status', '!=', 'paid')
+            ->whereNotIn('status', ['paid', 'cancelled'])
             ->where('due_date', '<', now()->subDays(30))
-            ->with('student')
+            ->with('student:id,first_name,last_name')
             ->limit(5)
             ->get();
 
@@ -503,13 +509,16 @@ class AIFinanceService
 
     private function getCollectionRate(int $schoolId, Carbon $start, Carbon $end): float
     {
-        $invoices = Invoice::where('school_id', $schoolId)
-            ->whereBetween('issued_at', [$start, $end])
-            ->get();
+        $totals = DB::table('invoices')
+            ->where('school_id', $schoolId)
+            ->where('status', '!=', 'cancelled')
+            ->whereBetween('issued_at', [$start->toDateString(), $end->toDateString()])
+            ->selectRaw('COALESCE(SUM(total_amount), 0) as total_billed, COALESCE(SUM(balance), 0) as total_balance')
+            ->first();
 
-        $totalBilled = $invoices->sum('total_amount');
-        $totalCollected = $totalBilled - $invoices->sum('balance');
+        $totalBilled = (float) ($totals->total_billed ?? 0);
+        $totalCollected = max(0.0, $totalBilled - (float) ($totals->total_balance ?? 0));
 
-        return $totalBilled > 0 ? ($totalCollected / $totalBilled) * 100 : 0;
+        return $totalBilled > 0 ? ($totalCollected / $totalBilled) * 100 : 0.0;
     }
 }
