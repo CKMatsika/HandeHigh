@@ -13,6 +13,7 @@ use App\Models\SchemeOfWork;
 use App\Models\Teacher;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
@@ -177,87 +178,82 @@ class DashboardController extends Controller
             abort(403);
         }
 
-        // Get real data from the system
+        // Get real data from the system using lightweight SQL aggregates (no full-table model hydration)
         $currentDate = now();
         $startOfMonth = $currentDate->copy()->startOfMonth();
-        
-        // Current period invoices (support issued_at or created_at)
-        $currentInvoices = Invoice::where('school_id', $school->id)
+        $startOfDay = $currentDate->copy()->startOfDay();
+
+        $totalRevenue = (float) Invoice::where('school_id', $school->id)
+            ->where('status', '!=', 'cancelled')
             ->where(function ($q) use ($startOfMonth) {
                 $q->where('issued_at', '>=', $startOfMonth)
                   ->orWhere('created_at', '>=', $startOfMonth);
             })
-            ->get();
+            ->sum('total_amount');
+        if ($totalRevenue == 0) {
+            $totalRevenue = (float) Invoice::where('school_id', $school->id)
+                ->where('status', '!=', 'cancelled')
+                ->sum('total_amount');
+        }
 
-        $currentPayments = Payment::where('school_id', $school->id)
-            ->where('paid_at', '>=', $startOfMonth)
-            ->get();
-
-        $currentBills = Bill::where('school_id', $school->id)
+        $totalExpenses = (float) Bill::where('school_id', $school->id)
             ->where(function ($q) use ($startOfMonth) {
                 $q->where('bill_date', '>=', $startOfMonth)
                   ->orWhere('created_at', '>=', $startOfMonth);
             })
-            ->get();
-
-        $todayPayments = Payment::where('school_id', $school->id)
-            ->where('paid_at', '>=', $currentDate->copy()->startOfDay())
-            ->get();
-
-        $todayInvoices = Invoice::where('school_id', $school->id)
-            ->where(function ($q) use ($currentDate) {
-                $q->where('issued_at', '>=', $currentDate->copy()->startOfDay())
-                  ->orWhere('created_at', '>=', $currentDate->copy()->startOfDay());
-            })
-            ->get();
-        
-        // Calculate financial metrics
-        $totalRevenue = (float) $currentInvoices->sum('total_amount');
-        if ($totalRevenue == 0) {
-            $totalRevenue = (float) Invoice::where('school_id', $school->id)->sum('total_amount');
-        }
-
-        $totalExpenses = (float) $currentBills->sum('total_amount');
+            ->sum('total_amount');
         if ($totalExpenses == 0) {
             $totalExpenses = (float) Bill::where('school_id', $school->id)->sum('total_amount');
         }
 
         $netIncome = $totalRevenue - $totalExpenses;
-        
+
         // Accounts receivable
         $outstandingBalance = (float) Invoice::where('school_id', $school->id)
-            ->where('status', '!=', 'paid')
+            ->whereNotIn('status', ['paid', 'cancelled'])
             ->sum('balance');
 
-        $collectedFees = (float) $currentPayments->sum('amount');
+        $collectedFees = (float) Payment::where('school_id', $school->id)
+            ->where('paid_at', '>=', $startOfMonth)
+            ->sum('amount');
         if ($collectedFees == 0) {
             $collectedFees = (float) Payment::where('school_id', $school->id)->sum('amount');
         }
 
-        $totalFees = (float) Invoice::where('school_id', $school->id)->sum('total_amount');
+        $totalFees = (float) Invoice::where('school_id', $school->id)
+            ->where('status', '!=', 'cancelled')
+            ->sum('total_amount');
         $collectionRate = $totalFees > 0 ? round(($collectedFees / $totalFees) * 100, 1) : 0;
-        
+
         // Aging breakdown
         $over30Days = (float) Invoice::where('school_id', $school->id)
-            ->where('status', '!=', 'paid')
+            ->whereNotIn('status', ['paid', 'cancelled'])
             ->where('due_date', '<', $currentDate->copy()->subDays(30))
             ->sum('balance');
 
         $over60Days = (float) Invoice::where('school_id', $school->id)
-            ->where('status', '!=', 'paid')
+            ->whereNotIn('status', ['paid', 'cancelled'])
             ->where('due_date', '<', $currentDate->copy()->subDays(60))
             ->sum('balance');
 
         $over90Days = (float) Invoice::where('school_id', $school->id)
-            ->where('status', '!=', 'paid')
+            ->whereNotIn('status', ['paid', 'cancelled'])
             ->where('due_date', '<', $currentDate->copy()->subDays(90))
             ->sum('balance');
-        
+
         // Today's transactions
-        $paymentsToday = $todayPayments->count();
-        $invoicesToday = $todayInvoices->count();
+        $paymentsToday = Payment::where('school_id', $school->id)
+            ->where('paid_at', '>=', $startOfDay)
+            ->count();
+        $invoicesToday = Invoice::where('school_id', $school->id)
+            ->where('status', '!=', 'cancelled')
+            ->where(function ($q) use ($startOfDay) {
+                $q->where('issued_at', '>=', $startOfDay)
+                  ->orWhere('created_at', '>=', $startOfDay);
+            })
+            ->count();
         $receiptsToday = Cashbook::where('school_id', $school->id)
-            ->where('transaction_date', '>=', $currentDate->copy()->startOfDay())
+            ->where('transaction_date', '>=', $startOfDay)
             ->count();
 
         // Get statistics for accounts clerk dashboard
@@ -305,173 +301,193 @@ class DashboardController extends Controller
             \Illuminate\Support\Facades\Log::warning("Bursar dashboard accounting sync: " . $e->getMessage());
         }
 
-        // Get real data from the system
+        // Get real data from the system using lightweight SQL aggregates (no full-table model hydration)
         $currentDate = now();
         $startOfMonth = $currentDate->copy()->startOfMonth();
-        $startOfYear = $currentDate->copy()->startOfYear();
-        
-        // Get invoices and payments data
-        $invoices = Invoice::where('school_id', $school->id)->with('items');
-        $payments = Payment::where('school_id', $school->id);
-        $bills = Bill::where('school_id', $school->id)->with(['items', 'expenseAccount']);
-        $cashbookEntries = Cashbook::where('school_id', $school->id);
-        
-        // Current period data (supporting issued_at or created_at)
-        $currentInvoices = Invoice::where('school_id', $school->id)
+        $startOfDay = $currentDate->copy()->startOfDay();
+
+        $currentMonthInvoicesExist = Invoice::where('school_id', $school->id)
+            ->where('status', '!=', 'cancelled')
             ->where(function ($q) use ($startOfMonth) {
                 $q->where('issued_at', '>=', $startOfMonth)
                   ->orWhere('created_at', '>=', $startOfMonth);
             })
-            ->with('items.feeStructure')
-            ->get();
+            ->exists();
 
-        $currentPayments = $payments->where('paid_at', '>=', $startOfMonth)->get();
-        $currentBills = Bill::where('school_id', $school->id)
+        $totalRevenue = $currentMonthInvoicesExist
+            ? (float) Invoice::where('school_id', $school->id)
+                ->where('status', '!=', 'cancelled')
+                ->where(function ($q) use ($startOfMonth) {
+                    $q->where('issued_at', '>=', $startOfMonth)
+                      ->orWhere('created_at', '>=', $startOfMonth);
+                })
+                ->sum('total_amount')
+            : (float) Invoice::where('school_id', $school->id)
+                ->where('status', '!=', 'cancelled')
+                ->sum('total_amount');
+
+        $currentMonthBillsQuery = Bill::where('school_id', $school->id)
             ->where(function ($q) use ($startOfMonth) {
                 $q->where('bill_date', '>=', $startOfMonth)
                   ->orWhere('created_at', '>=', $startOfMonth);
-            })
-            ->with(['items', 'expenseAccount'])
-            ->get();
+            });
+        $currentMonthBillsExist = (clone $currentMonthBillsQuery)->exists();
+        $currentBillsTotal = (float) (clone $currentMonthBillsQuery)->sum('total_amount');
+        $currentBillsPendingCount = (clone $currentMonthBillsQuery)->where('status', 'pending')->count();
+        $currentBillsApprovedCount = (clone $currentMonthBillsQuery)->where('status', 'approved')->count();
 
-        $todayPayments = Payment::where('school_id', $school->id)
-            ->where('paid_at', '>=', $currentDate->copy()->startOfDay())
-            ->get();
+        $totalExpenses = $currentBillsTotal > 0
+            ? $currentBillsTotal
+            : (float) Bill::where('school_id', $school->id)->sum('total_amount');
 
-        $todayInvoices = Invoice::where('school_id', $school->id)
-            ->where(function ($q) use ($currentDate) {
-                $q->where('issued_at', '>=', $currentDate->copy()->startOfDay())
-                  ->orWhere('created_at', '>=', $currentDate->copy()->startOfDay());
-            })
-            ->get();
-        
-        // Calculate financial metrics
-        $totalRevenue = (float) $currentInvoices->sum('total_amount');
-        if ($totalRevenue == 0) {
-            $totalRevenue = (float) Invoice::where('school_id', $school->id)->sum('total_amount');
-        }
-
-        $totalExpenses = (float) $currentBills->sum('total_amount');
-        if ($totalExpenses == 0) {
-            $totalExpenses = (float) Bill::where('school_id', $school->id)->sum('total_amount');
-        }
+        $todayPaymentsCount = Payment::where('school_id', $school->id)->where('paid_at', '>=', $startOfDay)->count();
+        $todayPaymentsSum = (float) Payment::where('school_id', $school->id)->where('paid_at', '>=', $startOfDay)->sum('amount');
+        $todayInvoicesQuery = Invoice::where('school_id', $school->id)
+            ->where('status', '!=', 'cancelled')
+            ->where(function ($q) use ($startOfDay) {
+                $q->where('issued_at', '>=', $startOfDay)
+                  ->orWhere('created_at', '>=', $startOfDay);
+            });
+        $todayInvoicesCount = (clone $todayInvoicesQuery)->count();
+        $todayInvoicesSum = (float) (clone $todayInvoicesQuery)->sum('total_amount');
 
         $netIncome = $totalRevenue - $totalExpenses;
         $profitMargin = $totalRevenue > 0 ? ($netIncome / $totalRevenue) * 100 : 0;
-        
-        // Get cashbook balances
-        $cashbookBalance = $cashbookEntries->orderBy('transaction_date', 'desc')->orderBy('created_at', 'desc')->first()?->balance_after ?? 0;
-        $openingBalance = $cashbookEntries->where('transaction_date', '<', $startOfMonth)->orderBy('transaction_date', 'desc')->first()?->balance_after ?? 0;
-        $cashInflows = (float) $cashbookEntries->where('transaction_type', 'income')->where('transaction_date', '>=', $startOfMonth)->sum('amount');
-        $cashOutflows = (float) $cashbookEntries->where('transaction_type', 'expense')->where('transaction_date', '>=', $startOfMonth)->sum('amount');
+
+        // Get cashbook balances (independent queries so filters never leak across clones)
+        $cashbookBalance = (float) (Cashbook::where('school_id', $school->id)->orderBy('transaction_date', 'desc')->orderBy('created_at', 'desc')->value('balance_after') ?? 0);
+        $openingBalance = (float) (Cashbook::where('school_id', $school->id)->where('transaction_date', '<', $startOfMonth)->orderBy('transaction_date', 'desc')->value('balance_after') ?? 0);
+        $cashInflows = (float) Cashbook::where('school_id', $school->id)->where('transaction_type', 'income')->where('transaction_date', '>=', $startOfMonth)->sum('amount');
+        $cashOutflows = (float) Cashbook::where('school_id', $school->id)->where('transaction_type', 'expense')->where('transaction_date', '>=', $startOfMonth)->sum('amount');
+        $receiptsTodayBursar = Cashbook::where('school_id', $school->id)->where('transaction_date', '>=', $startOfDay)->count();
         $netCashFlow = $cashInflows - $cashOutflows;
-        
+
         // Get accounts receivable
-        $outstandingBalance = (float) Invoice::where('school_id', $school->id)->where('status', '!=', 'paid')->sum('balance');
-        $currentAr = (float) Invoice::where('school_id', $school->id)->where('status', '!=', 'paid')->where('due_date', '>=', $currentDate)->sum('balance');
-        $over30Days = (float) Invoice::where('school_id', $school->id)->where('status', '!=', 'paid')->where('due_date', '<', $currentDate->copy()->subDays(30))->sum('balance');
-        $over60Days = (float) Invoice::where('school_id', $school->id)->where('status', '!=', 'paid')->where('due_date', '<', $currentDate->copy()->subDays(60))->sum('balance');
-        $over90Days = (float) Invoice::where('school_id', $school->id)->where('status', '!=', 'paid')->where('due_date', '<', $currentDate->copy()->subDays(90))->sum('balance');
-        
+        $outstandingBalance = (float) Invoice::where('school_id', $school->id)->whereNotIn('status', ['paid', 'cancelled'])->sum('balance');
+        $currentAr = (float) Invoice::where('school_id', $school->id)->whereNotIn('status', ['paid', 'cancelled'])->where('due_date', '>=', $currentDate)->sum('balance');
+        $over30Days = (float) Invoice::where('school_id', $school->id)->whereNotIn('status', ['paid', 'cancelled'])->where('due_date', '<', $currentDate->copy()->subDays(30))->sum('balance');
+        $over60Days = (float) Invoice::where('school_id', $school->id)->whereNotIn('status', ['paid', 'cancelled'])->where('due_date', '<', $currentDate->copy()->subDays(60))->sum('balance');
+        $over90Days = (float) Invoice::where('school_id', $school->id)->whereNotIn('status', ['paid', 'cancelled'])->where('due_date', '<', $currentDate->copy()->subDays(90))->sum('balance');
+
         $collectionRate = $totalRevenue > 0 ? (max(0, $totalRevenue - $outstandingBalance) / $totalRevenue) * 100 : 0;
-        
+
         // Get accounts payable
         $totalPayables = (float) Bill::where('school_id', $school->id)->where('status', '!=', 'paid')->sum('balance');
         $currentPayables = (float) Bill::where('school_id', $school->id)->where('status', '!=', 'paid')->where('due_date', '>=', $currentDate)->sum('balance');
         $payablesOver30Days = (float) Bill::where('school_id', $school->id)->where('status', '!=', 'paid')->where('due_date', '<', $currentDate->copy()->subDays(30))->sum('balance');
         $payablesOver60Days = (float) Bill::where('school_id', $school->id)->where('status', '!=', 'paid')->where('due_date', '<', $currentDate->copy()->subDays(60))->sum('balance');
-        
+
         // Get bank accounts
         $bankAccounts = Account::where('school_id', $school->id)
             ->whereIn('type', ['asset'])
             ->where('is_active', true)
-            ->get();
-        
+            ->get(['id', 'code', 'current_balance']);
+
         $totalBankBalance = (float) $bankAccounts->sum('current_balance');
         $mainAccount = (float) ($bankAccounts->where('code', '1301')->first()?->current_balance ?? 0);
         $savingsAccount = (float) ($bankAccounts->where('code', '1302')->first()?->current_balance ?? 0);
-        
+
         // Get project data
-        $projects = Project::where('school_id', $school->id)->get();
-        $activeProjects = $projects->whereIn('status', ['approved', 'in_progress']);
+        $activeProjects = Project::where('school_id', $school->id)
+            ->whereIn('status', ['approved', 'in_progress'])
+            ->get(['id', 'budget_amount', 'total_spent']);
         $totalProjectBudget = (float) $activeProjects->sum('budget_amount');
         $totalProjectSpent = (float) $activeProjects->sum('total_spent');
-        
+
         // Calculate financial ratios safely
         $currentAssets = max($cashbookBalance, $totalBankBalance);
         $currentRatio = $totalPayables > 0 ? round($currentAssets / $totalPayables, 2) : 0;
-        
-        // Detailed Revenue Streams Calculation (General Ledger + Itemized Categories)
-        $invoicesForBreakdown = $currentInvoices->isNotEmpty() ? $currentInvoices : Invoice::where('school_id', $school->id)->with('items')->get();
-        $allInvoiceItems = $invoicesForBreakdown->flatMap->items;
 
-        $tuitionTotal = (float) $allInvoiceItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            $desc = strtolower($item->description ?? '');
-            return str_contains($cat, 'tuition') || str_contains($desc, 'tuition') || in_array($cat, ['fees', 'fee', 'tuition_fee', '']);
-        })->sum('line_total');
+        // Detailed Revenue Streams Calculation via single grouped SQL query (no N+1/OOM)
+        $revItemsQuery = DB::table('invoice_items')
+            ->join('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
+            ->where('invoices.school_id', $school->id)
+            ->where('invoices.status', '!=', 'cancelled');
+        if ($currentMonthInvoicesExist) {
+            $revItemsQuery->where(function ($q) use ($startOfMonth) {
+                $q->where('invoices.issued_at', '>=', $startOfMonth)
+                  ->orWhere('invoices.created_at', '>=', $startOfMonth);
+            });
+        }
+        $revRows = $revItemsQuery
+            ->selectRaw('LOWER(COALESCE(invoice_items.category, "")) as cat, LOWER(COALESCE(invoice_items.description, "")) as descr, SUM(invoice_items.line_total) as total')
+            ->groupBy('cat', 'descr')
+            ->get();
 
-        $boardingTotal = (float) $allInvoiceItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            $desc = strtolower($item->description ?? '');
-            return str_contains($cat, 'boarding') || str_contains($desc, 'boarding') || str_contains($desc, 'hostel');
-        })->sum('line_total');
-
-        $extraCurricularTotal = (float) $allInvoiceItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            $desc = strtolower($item->description ?? '');
-            return str_contains($cat, 'transport') || str_contains($cat, 'exam') || str_contains($cat, 'extra') || str_contains($desc, 'sport') || str_contains($desc, 'club');
-        })->sum('line_total');
-
-        $donationsTotal = (float) $allInvoiceItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            return str_contains($cat, 'donation') || str_contains($cat, 'grant');
-        })->sum('line_total');
-
-        $investmentsTotal = (float) $allInvoiceItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            $desc = strtolower($item->description ?? '');
-            return str_contains($cat, 'book') || str_contains($cat, 'uniform') || str_contains($cat, 'kiosk') || str_contains($cat, 'canteen') || str_contains($cat, 'levy') || str_contains($desc, 'levy');
-        })->sum('line_total');
+        $tuitionTotal = 0.0;
+        $boardingTotal = 0.0;
+        $extraCurricularTotal = 0.0;
+        $donationsTotal = 0.0;
+        $investmentsTotal = 0.0;
+        foreach ($revRows as $row) {
+            $cat = (string) $row->cat;
+            $desc = (string) $row->descr;
+            $amt = (float) $row->total;
+            if (str_contains($cat, 'tuition') || str_contains($desc, 'tuition') || in_array($cat, ['fees', 'fee', 'tuition_fee', ''], true)) {
+                $tuitionTotal += $amt;
+            }
+            if (str_contains($cat, 'boarding') || str_contains($desc, 'boarding') || str_contains($desc, 'hostel')) {
+                $boardingTotal += $amt;
+            }
+            if (str_contains($cat, 'transport') || str_contains($cat, 'exam') || str_contains($cat, 'extra') || str_contains($desc, 'sport') || str_contains($desc, 'club')) {
+                $extraCurricularTotal += $amt;
+            }
+            if (str_contains($cat, 'donation') || str_contains($cat, 'grant')) {
+                $donationsTotal += $amt;
+            }
+            if (str_contains($cat, 'book') || str_contains($cat, 'uniform') || str_contains($cat, 'kiosk') || str_contains($cat, 'canteen') || str_contains($cat, 'levy') || str_contains($desc, 'levy')) {
+                $investmentsTotal += $amt;
+            }
+        }
 
         // Fallback: If items were not itemized, assign entire revenue to Tuition Fees
         if ($tuitionTotal == 0 && $boardingTotal == 0 && $extraCurricularTotal == 0 && $donationsTotal == 0 && $investmentsTotal == 0 && $totalRevenue > 0) {
             $tuitionTotal = $totalRevenue;
         }
 
-        // Detailed Expense Breakdown Calculation (General Ledger + Bills)
-        $billsForBreakdown = $currentBills->isNotEmpty() ? $currentBills : Bill::where('school_id', $school->id)->with(['items', 'expenseAccount'])->get();
-        $allBillItems = $billsForBreakdown->flatMap->items;
+        // Detailed Expense Breakdown Calculation via single grouped SQL query
+        $billItemsQuery = DB::table('bill_items')
+            ->join('bills', 'bill_items.bill_id', '=', 'bills.id')
+            ->where('bills.school_id', $school->id);
+        if ($currentMonthBillsExist) {
+            $billItemsQuery->where(function ($q) use ($startOfMonth) {
+                $q->where('bills.bill_date', '>=', $startOfMonth)
+                  ->orWhere('bills.created_at', '>=', $startOfMonth);
+            });
+        }
+        $billRows = $billItemsQuery
+            ->selectRaw('LOWER(COALESCE(bill_items.category, "")) as cat, SUM(bill_items.line_total) as total')
+            ->groupBy('cat')
+            ->get();
 
-        $salariesExpense = (float) $allBillItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            return str_contains($cat, 'salary') || str_contains($cat, 'wage') || str_contains($cat, 'payroll');
-        })->sum('line_total');
-
-        $operationsExpense = (float) $allBillItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            return str_contains($cat, 'operation') || str_contains($cat, 'rent') || str_contains($cat, 'service');
-        })->sum('line_total');
-
-        $maintenanceExpense = (float) $allBillItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            return str_contains($cat, 'maintain') || str_contains($cat, 'repair');
-        })->sum('line_total');
-
-        $utilitiesExpense = (float) $allBillItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            return str_contains($cat, 'utilit') || str_contains($cat, 'electric') || str_contains($cat, 'water') || str_contains($cat, 'internet');
-        })->sum('line_total');
-
-        $suppliesExpense = (float) $allBillItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            return str_contains($cat, 'supply') || str_contains($cat, 'material') || str_contains($cat, 'stationery');
-        })->sum('line_total');
-
-        $otherExpense = (float) $allBillItems->filter(function ($item) {
-            $cat = strtolower($item->category ?? '');
-            return !in_array($cat, ['salary', 'salaries', 'operations', 'maintenance', 'utilities', 'supplies']);
-        })->sum('line_total');
+        $salariesExpense = 0.0;
+        $operationsExpense = 0.0;
+        $maintenanceExpense = 0.0;
+        $utilitiesExpense = 0.0;
+        $suppliesExpense = 0.0;
+        $otherExpense = 0.0;
+        foreach ($billRows as $row) {
+            $cat = (string) $row->cat;
+            $amt = (float) $row->total;
+            if (str_contains($cat, 'salary') || str_contains($cat, 'wage') || str_contains($cat, 'payroll')) {
+                $salariesExpense += $amt;
+            }
+            if (str_contains($cat, 'operation') || str_contains($cat, 'rent') || str_contains($cat, 'service')) {
+                $operationsExpense += $amt;
+            }
+            if (str_contains($cat, 'maintain') || str_contains($cat, 'repair')) {
+                $maintenanceExpense += $amt;
+            }
+            if (str_contains($cat, 'utilit') || str_contains($cat, 'electric') || str_contains($cat, 'water') || str_contains($cat, 'internet')) {
+                $utilitiesExpense += $amt;
+            }
+            if (str_contains($cat, 'supply') || str_contains($cat, 'material') || str_contains($cat, 'stationery')) {
+                $suppliesExpense += $amt;
+            }
+            if (! in_array($cat, ['salary', 'salaries', 'operations', 'maintenance', 'utilities', 'supplies'], true)) {
+                $otherExpense += $amt;
+            }
+        }
 
         if ($salariesExpense == 0 && $operationsExpense == 0 && $maintenanceExpense == 0 && $utilitiesExpense == 0 && $suppliesExpense == 0 && $otherExpense == 0 && $totalExpenses > 0) {
             $operationsExpense = $totalExpenses;
@@ -556,9 +572,9 @@ class DashboardController extends Controller
             
             // Procurement Status
             'procurement_status' => [
-                'pending_requests' => $currentBills->where('status', 'pending')->count(),
-                'approved_requests' => $currentBills->where('status', 'approved')->count(),
-                'total_value' => $currentBills->sum('total_amount'),
+                'pending_requests' => $currentBillsPendingCount,
+                'approved_requests' => $currentBillsApprovedCount,
+                'total_value' => $currentBillsTotal,
                 'monthly_spend' => $totalExpenses,
             ],
             
@@ -574,11 +590,11 @@ class DashboardController extends Controller
             
             // Recent Transactions
             'recent_transactions' => [
-                'payments_today' => $todayPayments->count(),
-                'invoices_today' => $todayInvoices->count(),
-                'receipts_today' => $cashbookEntries->where('transaction_date', '>=', $currentDate->copy()->startOfDay())->count(),
-                'total_transactions_today' => $todayPayments->count() + $todayInvoices->count(),
-                'transaction_value_today' => $todayPayments->sum('amount') + $todayInvoices->sum('total_amount'),
+                'payments_today' => $todayPaymentsCount,
+                'invoices_today' => $todayInvoicesCount,
+                'receipts_today' => $receiptsTodayBursar,
+                'total_transactions_today' => $todayPaymentsCount + $todayInvoicesCount,
+                'transaction_value_today' => $todayPaymentsSum + $todayInvoicesSum,
             ],
             
             // Tax & Compliance
