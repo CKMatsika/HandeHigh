@@ -31,7 +31,9 @@
     </div>
 
     @if(session('year_end_executed_target_year'))
-        @php($rolledYear = session('year_end_executed_target_year'))
+        @php
+            $rolledYear = session('year_end_executed_target_year');
+        @endphp
         <div class="rounded-2xl border border-emerald-500/40 bg-emerald-950/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="text-xs text-emerald-100">
                 <p class="font-semibold text-sm text-emerald-200">{{ $rolledYear }} Rollover Complete — Ready for Term 1 {{ $rolledYear }} Invoicing</p>
