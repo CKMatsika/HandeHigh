@@ -122,25 +122,27 @@ PROMPT;
             $providerUsed = null;
             $providerErrors = [];
 
-            if ($this->mistral->isConfigured()) {
-                $decoded = $this->mistral->json($userPrompt, $systemPrompt);
+            // 1. Primary: Gemini AI
+            if ($this->gemini->isConfigured()) {
+                $decoded = $this->gemini->json($userPrompt, $systemPrompt);
                 if (is_array($decoded) && isset($decoded['matches']) && is_array($decoded['matches'])) {
-                    $providerUsed = 'Mistral AI';
+                    $providerUsed = 'Gemini AI';
                 } else {
-                    $providerErrors[] = $this->mistral->lastError() ?: 'Mistral AI returned an invalid response.';
+                    $providerErrors[] = $this->gemini->lastError() ?: 'Gemini AI returned an invalid response.';
                     $decoded = null;
                 }
             }
 
-            if ($decoded === null && $this->gemini->isConfigured()) {
-                $decoded = $this->gemini->json($userPrompt, $systemPrompt);
+            // 2. Secondary: Mistral AI
+            if ($decoded === null && $this->mistral->isConfigured()) {
+                $decoded = $this->mistral->json($userPrompt, $systemPrompt);
                 if (is_array($decoded) && isset($decoded['matches']) && is_array($decoded['matches'])) {
-                    $providerUsed = 'Gemini AI';
+                    $providerUsed = 'Mistral AI';
                     if (! empty($providerErrors)) {
-                        $fallbackNotice = implode(' | ', $providerErrors) . ' — Matched using Gemini AI fallback.';
+                        $fallbackNotice = implode(' | ', $providerErrors) . ' — Matched using Mistral AI fallback.';
                     }
                 } else {
-                    $providerErrors[] = $this->gemini->lastError() ?: 'Gemini AI returned an invalid response.';
+                    $providerErrors[] = $this->mistral->lastError() ?: 'Mistral AI returned an invalid response.';
                     $decoded = null;
                 }
             }

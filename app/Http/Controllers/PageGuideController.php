@@ -26,6 +26,9 @@ class PageGuideController extends Controller
 
         $roles = method_exists($user, 'getRoleNames') ? $user->getRoleNames()->implode(', ') : 'User';
         $roleLabel = $roles !== '' ? ucwords(str_replace(['-', '_'], ' ', $roles)) : 'Staff Member';
+        $permissions = method_exists($user, 'getAllPermissions')
+            ? $user->getAllPermissions()->pluck('name')->values()->all()
+            : [];
 
         $response = $guideService->guide(
             $validated['page_path'],
@@ -33,6 +36,7 @@ class PageGuideController extends Controller
             $roleLabel,
             (array) ($validated['visible_actions'] ?? []),
             $validated['question'] ?? null,
+            $permissions,
         );
 
         return response()->json($response);
