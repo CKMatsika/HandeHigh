@@ -1,0 +1,278 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\Cache;
+
+class PageGuideAIService
+{
+    public function __construct(
+        private GeminiAIService $gemini,
+        private MistralAIService $mistral,
+    ) {}
+
+    /**
+     * Generate a warm, human, role-aware page walkthrough or answer a user's question
+     * about the currently opened ERP page.
+     *
+     * Priority: Gemini AI (Primary) -> Mistral AI (Secondary) -> Built-in School Guide Fallback.
+     *
+     * @param  array<int, string>  $visibleActions
+     * @return array<string, mixed>
+     */
+    public function guide(
+        string $pagePath,
+        string $pageTitle,
+        string $userRole,
+        array $visibleActions = [],
+        ?string $question = null,
+    ): array {
+        $cleanPath = '/' . ltrim(parse_url($pagePath, PHP_URL_PATH) ?: '/', '/');
+        $cleanTitle = mb_substr(trim($pageTitle) ?: 'Current Page', 0, 120);
+        $cleanRole = mb_substr(trim($userRole) ?: 'Staff Member', 0, 60);
+        $cleanActions = array_values(array_slice(array_filter(array_map(
+            fn ($a) => mb_substr(trim((string) $a), 0, 50),
+            $visibleActions
+        )), 0, 18));
+        $cleanQuestion = filled($question) ? mb_substr(trim((string) $question), 0, 400) : null;
+
+        // Cache standard page walkthroughs (no custom question) for 6 hours per path + role
+        if ($cleanQuestion === null) {
+            $cacheKey = 'ai_page_guide_v1:' . md5($cleanPath . '|' . $cleanRole . '|' . $cleanTitle);
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+
+        $systemPrompt = implode("\n", [
+            'You are a warm, patient, professional human onboarding coach for Hande High School ERP (Zimbabwe secondary school management system).',
+            'Your job is to clearly explain what the currently opened page does, how it helps the user in their specific role, and give practical step-by-step guidance.',
+            'Write like a helpful, friendly senior colleague sitting next to them — natural, encouraging, concise, jargon-free.',
+            'Never mention database tables, PHP, Laravel, or technical code. Refer only to real buttons, filters, and workflows the user sees.',
+            'Return ONLY valid JSON with these exact keys:',
+            '- "summary": string (2 warm, clear sentences explaining what this page does and how it helps their role)',
+            '- "steps": array of 3 to 5 short, actionable step strings (plain sentences, no numbering prefix)',
+            '- "tip": string (1 practical real-world pro tip for this page)',
+            '- "answer": string|null (if the user asked a specific question, answer it directly, warmly, and thoroughly in 2-5 sentences; otherwise null)',
+            '- "suggested_questions": array of 3 short, natural follow-up questions a user on this page might ask',
+        ]);
+
+        $actionsText = ! empty($cleanActions) ? implode(', ', $cleanActions) : 'Standard page navigation';
+        $userPrompt = "User Role: {$cleanRole}\n"
+            . "Page Heading: {$cleanTitle}\n"
+            . "Page URL Path: {$cleanPath}\n"
+            . "Visible Buttons & Tabs on Screen: {$actionsText}\n";
+
+        if ($cleanQuestion !== null) {
+            $userPrompt .= "\nUser's Specific Question: {$cleanQuestion}\n"
+                . "Answer the user's question warmly and clearly in the \"answer\" field, while keeping summary/steps/tip relevant to this page.";
+        } else {
+            $userPrompt .= "\nGive a clear, friendly guided tour of this page for a {$cleanRole}.";
+        }
+
+        $provider = 'local';
+        $parsed = null;
+
+        // 1. Primary: Gemini AI
+        if ($this->gemini->isConfigured()) {
+            $parsed = $this->gemini->json($userPrompt, $systemPrompt);
+            if (is_array($parsed) && ! empty($parsed['summary'])) {
+                $provider = 'gemini';
+            }
+        }
+
+        // 2. Secondary: Mistral AI
+        if ($provider === 'local' && $this->mistral->isConfigured()) {
+            $parsed = $this->mistral->json($userPrompt, $systemPrompt);
+            if (is_array($parsed) && ! empty($parsed['summary'])) {
+                $provider = 'mistral';
+            }
+        }
+
+        // 3. Fallback: Built-in Hande High School Guide
+        if ($provider === 'local' || ! is_array($parsed)) {
+            $parsed = $this->localFallbackGuide($cleanPath, $cleanTitle, $cleanRole, $cleanActions, $cleanQuestion);
+        }
+
+        $result = [
+            'provider' => $provider,
+            'provider_label' => match ($provider) {
+                'gemini' => 'Gemini AI',
+                'mistral' => 'Mistral AI',
+                default => 'Hande High Built-in Guide',
+            },
+            'page_title' => $cleanTitle,
+            'summary' => (string) ($parsed['summary'] ?? ''),
+            'steps' => array_values(array_filter(array_map('strval', (array) ($parsed['steps'] ?? [])))),
+            'tip' => (string) ($parsed['tip'] ?? ''),
+            'answer' => isset($parsed['answer']) && filled($parsed['answer']) ? (string) $parsed['answer'] : null,
+            'suggested_questions' => array_values(array_slice(array_filter(array_map('strval', (array) ($parsed['suggested_questions'] ?? []))), 0, 3)),
+        ];
+
+        // Only cache AI-generated tours (not local fallback, so once API key is added it upgrades automatically!)
+        if ($cleanQuestion === null && $provider !== 'local') {
+            $cacheKey = 'ai_page_guide_v1:' . md5($cleanPath . '|' . $cleanRole . '|' . $cleanTitle);
+            Cache::put($cacheKey, $result, now()->addHours(6));
+        }
+
+        return $result;
+    }
+
+    /**
+     * Built-in warm human guide used seamlessly if both Gemini and Mistral API keys are unavailable.
+     *
+     * @param  array<int, string>  $actions
+     * @return array<string, mixed>
+     */
+    private function localFallbackGuide(string $path, string $title, string $role, array $actions, ?string $question): array
+    {
+        $p = strtolower($path);
+
+        $guide = match (true) {
+            str_contains($p, '/student-reconciliation/hardcopy') => [
+                'summary' => 'This screen lets you reconcile students directly against your hardcopy paper class registers without needing Excel files. As you tick each student, their class and stream stay synced across the entire school system.',
+                'steps' => [
+                    'Choose the Academic Year, Grade/Form (e.g. Form 1 or Lower 6), and Stream/Major, then click Load Register.',
+                    'Tick the checkbox beside every student who appears on your paper register — every tick saves automatically.',
+                    'If a student is in the wrong stream, change their Stream dropdown right on the row to update them immediately.',
+                    'If a paper-register student is missing from the list, type their name in the Shona Phonetic Search bar to find sound-alike spellings (like Farai/Farayi) and pull them in.',
+                    'When finished with a Form, click Move Unticked to Holding Area so non-matching students are parked safely for final review.',
+                ],
+                'tip' => 'Work one stream at a time (e.g. Form 2 North, then Form 2 South). Students you park in the Holding Area can be pulled straight back out if you discover them in another stream later.',
+                'suggested_questions' => [
+                    'How do I find a student with a different spelling?',
+                    'What happens when I move unticked students to Holding?',
+                    'Does changing a stream update Student Management?',
+                ],
+            ],
+            str_contains($p, '/admin/invoices') => [
+                'summary' => 'Invoices & Payments is your central billing desk for issuing student fee invoices, tracking unpaid balances, and recording payments. Every invoice posted here updates student statements and accounting ledgers automatically.',
+                'steps' => [
+                    'Use the Search, Academic Year, Term, and Status filters to find specific students or unpaid balances quickly.',
+                    'Click Create for a single student invoice, or Auto Generate to bill an entire term in bulk.',
+                    'Click Record payment on any unpaid or partial invoice to receipt cash, bank, or mobile money payments.',
+                    'Use View, Edit, Print, or Statement on any row to inspect details or give a parent a printout.',
+                ],
+                'tip' => 'Press Ctrl+K from anywhere in the system to jump straight to any student or invoice number in seconds.',
+                'suggested_questions' => [
+                    'How do I auto-generate invoices for a new term?',
+                    'How do I edit the term or dates on an invoice?',
+                    'How do I allocate a student advance credit?',
+                ],
+            ],
+            str_contains($p, '/admin/students') => [
+                'summary' => 'Student Management is the single source of truth for every learner at the school, including their Form, Stream/Major, residency, guardians, and financial account.',
+                'steps' => [
+                    'Filter by Grade/Form (Form 1–4, Lower 6, Upper 6) and Stream/Major (North, East, South, West, Arts, Commercials, Sciences) to focus on one class.',
+                    'Click any student name or View to open their full profile, Finance tab, and Guardians panel.',
+                    'On a student profile, use + Add Guardian to register a parent mobile number so they can activate the Parent App.',
+                    'Use Holding Area in the top right to review and finalize any unreconciled students.',
+                ],
+                'tip' => 'Always update a student\'s Form, Stream, or Guardian here (or via Hardcopy Reconciliation) — all leadership dashboards automatically reflect these numbers.',
+                'suggested_questions' => [
+                    'How do I add or edit a parent mobile number?',
+                    'How do I filter only Boarding students in Form 1?',
+                    'What is the Holding Area button for?',
+                ],
+            ],
+            str_contains($p, '/admin/guardians') => [
+                'summary' => 'Parents & Guardians Management lets you search and manage all parent contact records across the school, even when you don\'t know the student\'s name first.',
+                'steps' => [
+                    'Search by parent name, mobile number, email, or child\'s name using the search bar.',
+                    'Click Edit on any parent row to correct their mobile number — if they already activated the Parent App, their login number updates automatically.',
+                    'Click Reset App if a parent forgot their Parent App password so they can re-activate with their mobile number and child\'s surname.',
+                ],
+                'tip' => 'Parents with multiple children at the school share one mobile number so they can view all their children under a single Parent App login.',
+                'suggested_questions' => [
+                    'How does a parent activate the Parent App?',
+                    'What if a parent forgets their password?',
+                    'How do I link a parent to a second child?',
+                ],
+            ],
+            str_contains($p, '/admin/finance/health-check') => [
+                'summary' => 'Finance Health Check is your quick reconciliation dashboard that highlights unallocated advance credits, invoice balance mismatches, unmatched bank credits, and enrolled students missing a term invoice.',
+                'steps' => [
+                    'Select the Academic Year and Term at the top right and click Refresh Check.',
+                    'Review the 4 summary cards — green zeros mean everything is reconciled and healthy.',
+                    'Click Allocate Credit on any student with unallocated advance payments to clear their open invoices.',
+                    'If any balance mismatches appear, click Recalculate Mismatched Balances to sync balances safely without touching posted payments.',
+                ],
+                'tip' => 'Run this quick check before generating next term\'s invoices or closing a term so every student balance is spotless.',
+                'suggested_questions' => [
+                    'Is it safe to click Recalculate Mismatched Balances?',
+                    'How do I clear unallocated advance credits?',
+                    'How do I allocate pending bank statement credits?',
+                ],
+            ],
+            str_contains($p, '/admin/year-end') => [
+                'summary' => 'Year-End Processes & Bulk Promotions helps you safely roll active students into the next academic year (e.g. Form 1 → Form 2) and route Form 4 & Upper 6 leavers through graduation clearance.',
+                'steps' => [
+                    'Click Generate Year-End Transition to build a safe preview draft (nothing changes until you execute).',
+                    'Open Review & Customize Draft to verify each student\'s promotion, repeat, or exit status.',
+                    'If you made changes in Student Management, click Refresh Draft or Delete Draft to start clean.',
+                    'When ready, execute the transition — historical 2026 invoices and accounting records remain fully accessible for reconciliation.',
+                ],
+                'tip' => 'Finish your Hardcopy Register Reconciliation first so students in the Holding Area are not rolled over into the new year.',
+                'suggested_questions' => [
+                    'Can I still edit 2026 invoices after rolling over to 2027?',
+                    'How do I cancel or restart a rollover draft?',
+                    'How do I auto-generate Term 1 invoices after rollover?',
+                ],
+            ],
+            str_contains($p, '/parent') => [
+                'summary' => 'Welcome to your Hande High Parent Portal! From here you can check your child\'s current fee balance, download or print official fee statements, and view published academic results anytime.',
+                'steps' => [
+                    'Review your children listed under My Children on the dashboard.',
+                    'Tap Fees to see invoices and payments, or Statement to view and print your child\'s running fee statement.',
+                    'Tap Results to check published term marks and reports.',
+                    'Use the Daylight/Dark toggle at the top right if you are reading outdoors in bright sunlight.',
+                ],
+                'tip' => 'When paying fees at the bank, always include your child\'s admission number and surname as the bank reference so payments reflect on your account faster.',
+                'suggested_questions' => [
+                    'How do I view my child\'s fee statement?',
+                    'Why is attendance or messages empty right now?',
+                    'How do I switch to Daylight mode?',
+                ],
+            ],
+            str_contains($p, '/teacher') => [
+                'summary' => 'Welcome to your Hande High Teacher Portal! This workspace brings together your assigned classes, weekly timetable, schemes of work, and end-of-term report mark entry.',
+                'steps' => [
+                    'Use the Teaching menu on the left to open your Timetable, Schemes of Work, or End-of-Term Reports.',
+                    'Click any class on your dashboard to view your class roster.',
+                    'Use the Daylight/Dark and Aa text-size buttons at the top right for comfortable reading.',
+                ],
+                'tip' => 'You can install this app right onto your phone home screen for one-tap access to your timetable and mark entry.',
+                'suggested_questions' => [
+                    'Where do I enter end-of-term marks?',
+                    'How do I view my weekly timetable?',
+                    'How do I submit a scheme of work?',
+                ],
+            ],
+            default => [
+                'summary' => "You are currently viewing \"{$title}\" as {$role}. This screen helps you view, filter, and manage the records in this module cleanly without leaving your workspace.",
+                'steps' => array_values(array_filter([
+                    'Review the summary cards and filters at the top of the page to narrow down the records you need.',
+                    ! empty($actions) ? 'Use the main action buttons (' . implode(', ', array_slice($actions, 0, 4)) . ') to add, update, or export records.' : 'Use the action buttons in the header or table rows to create or update records.',
+                    'Use Quick Search (Ctrl+K) in the top bar anytime to jump straight to any student, invoice, or receipt.',
+                    'Use the Daylight / Dark and Aa buttons in the top bar to adjust colors, fonts, and text size to your comfort.',
+                ])),
+                'tip' => 'Every important edit or financial action is safely tracked in the Audit Trail, so your team can always review changes with confidence.',
+                'suggested_questions' => [
+                    'What are the main actions on this page?',
+                    'How do I quickly jump to another screen?',
+                    'How do I switch to Daylight mode for outdoor viewing?',
+                ],
+            ],
+        };
+
+        if ($question !== null) {
+            $guide['answer'] = "Here is how to handle that on \"{$title}\": " . $guide['summary'] . ' ' . ($guide['steps'][0] ?? '') . ' ' . $guide['tip']
+                . ' (Note: Once an active Gemini or Mistral API key is linked in Laravel Cloud secrets, I will give tailored live AI answers to every specific question too!)';
+        } else {
+            $guide['answer'] = null;
+        }
+
+        return $guide;
+    }
+}

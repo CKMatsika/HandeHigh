@@ -945,6 +945,10 @@
                                     <kbd class="hidden lg:inline-block rounded border border-slate-600 px-1.5 py-0.5 text-[10px] font-mono text-slate-400">Ctrl K</kbd>
                                 </button>
                             @endif
+                            <button type="button" id="erpAiGuideToggleBtn" class="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/50 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-600/35 transition" title="Open AI Guiding Tour for this page">
+                                <span aria-hidden="true">✨</span>
+                                <span class="hidden sm:inline">Guide</span>
+                            </button>
                             <button type="button" id="erpThemeQuickToggle" class="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 transition" title="Switch between Daylight (Light) and Dark mode">
                                 <span id="erpThemeQuickIcon" aria-hidden="true">☀️</span>
                                 <span id="erpThemeQuickLabel" class="hidden sm:inline">Daylight</span>
@@ -1647,6 +1651,349 @@
                                 if (modal.classList.contains('hidden')) openModal(); else closeModal();
                             } else if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
                                 closeModal();
+                            }
+                        });
+                    });
+                })();
+            </script>
+        @endif
+        @if($user)
+            <!-- Draggable Floating AI Guiding Tour Pop-Up -->
+            <div id="erpAiGuidePopup"
+                 class="fixed hidden flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden"
+                 style="z-index: 65; width: min(395px, calc(100vw - 24px)); right: 20px; bottom: 20px; max-height: min(82vh, 640px);"
+                 role="dialog" aria-label="Hande High AI Guiding Tour">
+                <!-- Draggable Header -->
+                <div id="erpAiGuideHeader"
+                     class="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-4 py-3 select-none"
+                     style="cursor: move;"
+                     title="Drag to move anywhere on screen">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600/25 border border-indigo-500/40 text-sm shrink-0">✨</span>
+                        <div class="min-w-0">
+                            <div class="text-xs font-bold text-slate-100 truncate">Hande High AI Guide</div>
+                            <div id="erpAiGuideSubtitle" class="text-[10px] text-slate-400 truncate">Drag header to move · Guiding this page</div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" id="erpAiGuideRefreshBtn" class="rounded-md p-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100" title="Refresh page tour">↻</button>
+                        <button type="button" id="erpAiGuideMinBtn" class="rounded-md p-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100" title="Minimize / Expand">—</button>
+                        <button type="button" id="erpAiGuideCloseBtn" class="rounded-md p-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100" title="Close guide">✕</button>
+                    </div>
+                </div>
+
+                <!-- Scrollable Body -->
+                <div id="erpAiGuideBody" class="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs">
+                    <div id="erpAiGuideLoading" class="py-8 text-center text-slate-400 space-y-2">
+                        <div class="inline-block h-5 w-5 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent"></div>
+                        <p>Preparing a friendly guide for this page…</p>
+                    </div>
+
+                    <div id="erpAiGuideContent" class="hidden space-y-3.5">
+                        <!-- Custom Q&A Answer Box -->
+                        <div id="erpAiGuideAnswerWrap" class="hidden rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 space-y-1">
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Answer to Your Question</div>
+                            <p id="erpAiGuideAnswerText" class="text-slate-100 leading-relaxed whitespace-pre-line"></p>
+                        </div>
+
+                        <!-- Page Overview -->
+                        <div class="rounded-xl border border-slate-800 bg-slate-950/50 p-3 space-y-1">
+                            <div id="erpAiGuidePageTitle" class="text-xs font-bold text-indigo-300"></div>
+                            <p id="erpAiGuideSummary" class="text-slate-200 leading-relaxed"></p>
+                        </div>
+
+                        <!-- Step-by-Step Walkthrough -->
+                        <div class="space-y-1.5">
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">How to Use This Page</div>
+                            <ol id="erpAiGuideSteps" class="space-y-2 pl-4 list-decimal text-slate-200 leading-relaxed"></ol>
+                        </div>
+
+                        <!-- Pro Tip -->
+                        <div id="erpAiGuideTipWrap" class="rounded-xl border border-amber-500/35 bg-amber-950/25 p-3 space-y-1">
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-amber-300">Helpful Tip</div>
+                            <p id="erpAiGuideTip" class="text-slate-200 leading-relaxed"></p>
+                        </div>
+
+                        <!-- Quick-Ask Follow-Up Chips -->
+                        <div id="erpAiGuideChipsWrap" class="space-y-1.5">
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Quick Questions</div>
+                            <div id="erpAiGuideChips" class="flex flex-wrap gap-1.5"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Interactive Question Input Footer -->
+                <div id="erpAiGuideFooter" class="border-t border-slate-800 bg-slate-950/70 p-3 space-y-2">
+                    <form id="erpAiGuideAskForm" class="flex items-center gap-2">
+                        <input type="text" id="erpAiGuideQuestionInput" autocomplete="off"
+                               placeholder="Ask me anything about this page…"
+                               class="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500" style="min-height: 2.2rem;">
+                        <button type="submit" id="erpAiGuideAskSubmit"
+                                class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 transition shrink-0" style="min-height: 2.2rem;">
+                            Ask
+                        </button>
+                    </form>
+                    <div class="flex items-center justify-between text-[10px] text-slate-400">
+                        <span id="erpAiGuideProvider">Gemini AI · Mistral fallback</span>
+                        <span>Drag top bar to move</span>
+                    </div>
+                </div>
+            </div>
+
+            <script>
+                (function() {
+                    var POS_KEY = 'handehigh_ai_guide_pos_v1';
+                    var ENDPOINT = @json(route('assistant.page-guide'));
+                    var CSRF = @json(csrf_token());
+                    var loadedForPath = null;
+                    var isMinimized = false;
+
+                    function escGuide(s) {
+                        return String(s || '').replace(/[&<>"']/g, function(c) {
+                            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+                        });
+                    }
+
+                    function collectPageContext() {
+                        var h1 = document.querySelector('main h1');
+                        var pageTitle = (h1 ? h1.textContent : document.title || '').replace(/\s+/g, ' ').trim();
+                        var seen = {};
+                        var actions = [];
+                        document.querySelectorAll('main a, main button, main [role="tab"]').forEach(function(el) {
+                            if (el.closest('#erpAiGuidePopup')) return;
+                            var txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+                            if (!txt || txt.length < 2 || txt.length > 42 || seen[txt]) return;
+                            // Skip purely numeric pagination labels or currency figures
+                            if (/^[\d$,.\s-]+$/.test(txt)) return;
+                            seen[txt] = true;
+                            actions.push(txt);
+                        });
+                        return {
+                            page_path: window.location.pathname || '/',
+                            page_title: pageTitle || 'Dashboard',
+                            visible_actions: actions.slice(0, 16)
+                        };
+                    }
+
+                    document.addEventListener('DOMContentLoaded', function() {
+                        var popup = document.getElementById('erpAiGuidePopup');
+                        var header = document.getElementById('erpAiGuideHeader');
+                        var body = document.getElementById('erpAiGuideBody');
+                        var footer = document.getElementById('erpAiGuideFooter');
+                        var toggleBtn = document.getElementById('erpAiGuideToggleBtn');
+                        var closeBtn = document.getElementById('erpAiGuideCloseBtn');
+                        var minBtn = document.getElementById('erpAiGuideMinBtn');
+                        var refreshBtn = document.getElementById('erpAiGuideRefreshBtn');
+                        var loadingEl = document.getElementById('erpAiGuideLoading');
+                        var contentEl = document.getElementById('erpAiGuideContent');
+                        var askForm = document.getElementById('erpAiGuideAskForm');
+                        var questionInput = document.getElementById('erpAiGuideQuestionInput');
+                        var askSubmit = document.getElementById('erpAiGuideAskSubmit');
+                        if (!popup || !header || !toggleBtn) return;
+
+                        function clampPosition(left, top) {
+                            var w = popup.offsetWidth || 380;
+                            var h = popup.offsetHeight || 120;
+                            var maxLeft = Math.max(8, window.innerWidth - w - 8);
+                            var maxTop = Math.max(8, window.innerHeight - Math.min(h, 120) - 8);
+                            return {
+                                left: Math.min(Math.max(8, left), maxLeft),
+                                top: Math.min(Math.max(8, top), maxTop)
+                            };
+                        }
+
+                        function restorePosition() {
+                            try {
+                                var saved = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+                                if (saved && typeof saved.left === 'number' && typeof saved.top === 'number') {
+                                    var c = clampPosition(saved.left, saved.top);
+                                    popup.style.left = c.left + 'px';
+                                    popup.style.top = c.top + 'px';
+                                    popup.style.right = 'auto';
+                                    popup.style.bottom = 'auto';
+                                }
+                            } catch (e) {}
+                        }
+
+                        function renderGuide(data) {
+                            loadingEl.classList.add('hidden');
+                            contentEl.classList.remove('hidden');
+
+                            document.getElementById('erpAiGuidePageTitle').textContent = data.page_title || 'Page Overview';
+                            document.getElementById('erpAiGuideSummary').textContent = data.summary || '';
+                            document.getElementById('erpAiGuideProvider').textContent = 'Powered by ' + (data.provider_label || 'Hande High Guide');
+
+                            var ansWrap = document.getElementById('erpAiGuideAnswerWrap');
+                            var ansText = document.getElementById('erpAiGuideAnswerText');
+                            if (data.answer) {
+                                ansText.textContent = data.answer;
+                                ansWrap.classList.remove('hidden');
+                            } else {
+                                ansWrap.classList.add('hidden');
+                            }
+
+                            var stepsEl = document.getElementById('erpAiGuideSteps');
+                            stepsEl.innerHTML = (data.steps || []).map(function(st) {
+                                return '<li>' + escGuide(st) + '</li>';
+                            }).join('');
+
+                            var tipWrap = document.getElementById('erpAiGuideTipWrap');
+                            var tipEl = document.getElementById('erpAiGuideTip');
+                            if (data.tip) {
+                                tipEl.textContent = data.tip;
+                                tipWrap.classList.remove('hidden');
+                            } else {
+                                tipWrap.classList.add('hidden');
+                            }
+
+                            var chipsWrap = document.getElementById('erpAiGuideChipsWrap');
+                            var chipsEl = document.getElementById('erpAiGuideChips');
+                            var qs = data.suggested_questions || [];
+                            if (qs.length) {
+                                chipsWrap.classList.remove('hidden');
+                                chipsEl.innerHTML = '';
+                                qs.forEach(function(qText) {
+                                    var b = document.createElement('button');
+                                    b.type = 'button';
+                                    b.className = 'rounded-full border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:border-indigo-500 transition text-left';
+                                    b.textContent = qText;
+                                    b.addEventListener('click', function() {
+                                        questionInput.value = qText;
+                                        fetchGuide(qText);
+                                    });
+                                    chipsEl.appendChild(b);
+                                });
+                            } else {
+                                chipsWrap.classList.add('hidden');
+                            }
+                        }
+
+                        function fetchGuide(question) {
+                            var ctx = collectPageContext();
+                            if (question) ctx.question = question;
+
+                            if (!question) {
+                                loadingEl.classList.remove('hidden');
+                                contentEl.classList.add('hidden');
+                            } else {
+                                askSubmit.disabled = true;
+                                askSubmit.textContent = '…';
+                            }
+
+                            fetch(ENDPOINT, {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': CSRF
+                                },
+                                body: JSON.stringify(ctx)
+                            })
+                            .then(function(r) { return r.json(); })
+                            .then(function(data) {
+                                loadedForPath = ctx.page_path;
+                                renderGuide(data);
+                                if (question) {
+                                    body.scrollTop = 0;
+                                    questionInput.value = '';
+                                }
+                            })
+                            .catch(function() {
+                                loadingEl.classList.add('hidden');
+                                contentEl.classList.remove('hidden');
+                                document.getElementById('erpAiGuideSummary').textContent = 'Could not reach the AI Guide right now. Please try again in a moment.';
+                            })
+                            .finally(function() {
+                                askSubmit.disabled = false;
+                                askSubmit.textContent = 'Ask';
+                            });
+                        }
+
+                        function openGuide() {
+                            popup.classList.remove('hidden');
+                            popup.classList.add('flex');
+                            isMinimized = false;
+                            body.classList.remove('hidden');
+                            footer.classList.remove('hidden');
+                            restorePosition();
+                            if (loadedForPath !== window.location.pathname) {
+                                fetchGuide(null);
+                            }
+                        }
+
+                        function closeGuide() {
+                            popup.classList.add('hidden');
+                            popup.classList.remove('flex');
+                        }
+
+                        toggleBtn.addEventListener('click', function() {
+                            if (popup.classList.contains('hidden')) openGuide(); else closeGuide();
+                        });
+                        closeBtn.addEventListener('click', closeGuide);
+                        refreshBtn.addEventListener('click', function() { fetchGuide(null); });
+                        minBtn.addEventListener('click', function() {
+                            isMinimized = !isMinimized;
+                            body.classList.toggle('hidden', isMinimized);
+                            footer.classList.toggle('hidden', isMinimized);
+                        });
+
+                        askForm.addEventListener('submit', function(e) {
+                            e.preventDefault();
+                            var q = questionInput.value.trim();
+                            if (!q) return;
+                            fetchGuide(q);
+                        });
+
+                        // Smooth Mouse + Touch Dragging anywhere on screen
+                        var dragging = false, offsetX = 0, offsetY = 0;
+                        function startDrag(clientX, clientY) {
+                            var rect = popup.getBoundingClientRect();
+                            dragging = true;
+                            offsetX = clientX - rect.left;
+                            offsetY = clientY - rect.top;
+                            popup.style.right = 'auto';
+                            popup.style.bottom = 'auto';
+                            popup.style.left = rect.left + 'px';
+                            popup.style.top = rect.top + 'px';
+                        }
+                        function moveDrag(clientX, clientY) {
+                            if (!dragging) return;
+                            var c = clampPosition(clientX - offsetX, clientY - offsetY);
+                            popup.style.left = c.left + 'px';
+                            popup.style.top = c.top + 'px';
+                        }
+                        function endDrag() {
+                            if (!dragging) return;
+                            dragging = false;
+                            var rect = popup.getBoundingClientRect();
+                            try { localStorage.setItem(POS_KEY, JSON.stringify({ left: rect.left, top: rect.top })); } catch (e) {}
+                        }
+
+                        header.addEventListener('mousedown', function(e) {
+                            if (e.target.closest('button')) return;
+                            e.preventDefault();
+                            startDrag(e.clientX, e.clientY);
+                        });
+                        document.addEventListener('mousemove', function(e) { moveDrag(e.clientX, e.clientY); });
+                        document.addEventListener('mouseup', endDrag);
+
+                        header.addEventListener('touchstart', function(e) {
+                            if (e.target.closest('button') || !e.touches.length) return;
+                            startDrag(e.touches[0].clientX, e.touches[0].clientY);
+                        }, { passive: true });
+                        document.addEventListener('touchmove', function(e) {
+                            if (!dragging || !e.touches.length) return;
+                            moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+                        }, { passive: true });
+                        document.addEventListener('touchend', endDrag);
+
+                        window.addEventListener('resize', function() {
+                            if (popup.classList.contains('hidden')) return;
+                            var rect = popup.getBoundingClientRect();
+                            if (popup.style.left && popup.style.left !== 'auto') {
+                                var c = clampPosition(rect.left, rect.top);
+                                popup.style.left = c.left + 'px';
+                                popup.style.top = c.top + 'px';
                             }
                         });
                     });

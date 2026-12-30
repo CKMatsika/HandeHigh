@@ -66,6 +66,9 @@ Route::post('/parent/activate/reset', [\App\Http\Controllers\Auth\ParentActivati
 Route::get('/schools/{school}/logo', [SchoolProfileController::class, 'streamLogo'])->name('schools.logo');
 
 Route::middleware(['auth'])->group(function () {
+    Route::post('/assistant/page-guide', [\App\Http\Controllers\PageGuideController::class, 'guide'])
+        ->middleware('throttle:30,1')
+        ->name('assistant.page-guide');
     Route::get('/password/first-login', [\App\Http\Controllers\Auth\FirstLoginPasswordController::class, 'show'])->name('password.first-login');
     Route::post('/password/first-login', [\App\Http\Controllers\Auth\FirstLoginPasswordController::class, 'update'])->name('password.first-login.update');
 
