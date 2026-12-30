@@ -28,14 +28,9 @@ class DashboardController extends Controller
 
         $projects = Project::where('school_id', $school->id)->get();
 
-        // Get statistics for headmaster dashboard (exclude Unreconciled Holding Area from active school total)
+        // Get statistics for headmaster dashboard (single source of truth: Student::operationalActive)
         $stats = [
-            'total_students' => $school->students()
-                ->where('status', 'active')
-                ->where(function ($q) {
-                    $q->whereNull('grade')->orWhere('grade', '!=', 'Holding');
-                })
-                ->count(),
+            'total_students' => \App\Models\Student::operationalActive($school->id)->count(),
             'total_teachers' => $school->teachers()->count(),
             'total_classes' => $school->classes()->count(),
             'total_subjects' => $school->subjects()->count(),

@@ -52,9 +52,15 @@ class YearEndProcessingService
     {
         $classMapping = app(StudentClassMappingService::class);
 
-        // Fetch all active students in the school with their source-year enrollment & class
+        // Fetch all active students in the school (excluding Unreconciled Holding Area) with their source-year enrollment & class
         $students = Student::where('school_id', $school->id)
             ->whereIn('status', ['active', 'pending_clearance'])
+            ->where(function ($q) {
+                $q->whereNull('grade')->orWhere('grade', '!=', 'Holding');
+            })
+            ->where(function ($q) {
+                $q->whereNull('class_name')->orWhere('class_name', '!=', 'Unreconciled Holding');
+            })
             ->with(['enrollments' => fn ($q) => $q->where('academic_year', $sourceYear)->with('class:id,school_id,grade,name')->orderByDesc('id')])
             ->orderBy('grade')
             ->orderBy('class_name')

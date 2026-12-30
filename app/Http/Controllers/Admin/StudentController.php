@@ -191,18 +191,14 @@ class StudentController extends Controller
 
         if ($request->filled('status') && $request->status !== 'all') {
             if ($request->status === 'active') {
-                $query->where(function ($statusQuery) use ($school) {
-                    $statusQuery->where('status', 'active')
-                        ->orWhereHas('enrollments', fn ($eq) => $eq->where('school_id', $school->id)->where('status', 'active'));
-                });
+                $query->operationalActive($school->id);
+            } elseif ($request->status === 'holding') {
+                $query->inHolding($school->id);
             } else {
                 $query->where('status', $request->status);
             }
         } elseif (! $request->has('status') && ! $request->filled('search')) {
-            $query->where(function ($statusQuery) use ($school) {
-                $statusQuery->where('status', 'active')
-                    ->orWhereHas('enrollments', fn ($eq) => $eq->where('school_id', $school->id)->where('status', 'active'));
-            });
+            $query->operationalActive($school->id);
         }
 
         if ($request->filled('boarding')) {

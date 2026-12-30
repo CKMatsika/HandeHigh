@@ -61,6 +61,43 @@ class Student extends Model
         return $this->belongsTo(School::class);
     }
 
+    /**
+     * Single source of truth for active operational student counts across
+     * Student Management, Leadership Dashboards, and Year-End Rollover.
+     * Excludes archived/inactive students and students parked in the Unreconciled Holding Area.
+     */
+    public function scopeOperationalActive($query, ?int $schoolId = null)
+    {
+        if ($schoolId !== null) {
+            $query->where('students.school_id', $schoolId);
+        }
+
+        return $query
+            ->where('students.status', 'active')
+            ->where(function ($q) {
+                $q->whereNull('students.grade')
+                    ->orWhere('students.grade', '!=', 'Holding');
+            })
+            ->where(function ($q) {
+                $q->whereNull('students.class_name')
+                    ->orWhere('students.class_name', '!=', 'Unreconciled Holding');
+            });
+    }
+
+    public function scopeInHolding($query, ?int $schoolId = null)
+    {
+        if ($schoolId !== null) {
+            $query->where('students.school_id', $schoolId);
+        }
+
+        return $query
+            ->where('students.status', '!=', 'archived')
+            ->where(function ($q) {
+                $q->where('students.grade', 'Holding')
+                    ->orWhere('students.class_name', 'Unreconciled Holding');
+            });
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);

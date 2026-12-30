@@ -65,6 +65,7 @@
                 <label class="text-xs text-slate-400 mb-1 block">Status</label>
                 <select name="status" class="w-full rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm">
                     <option value="active" @selected((!request()->has('status') && !request()->filled('search')) || request('status') === 'active')>Active</option>
+                    <option value="holding" {{ request('status') == 'holding' ? 'selected' : '' }}>Holding Area</option>
                     <option value="all" @selected(request('status') === 'all' || (request()->filled('search') && !request()->filled('status')))>All statuses</option>
                     <option value="inactive" {{ request('status') == 'inactive' ? 'selected' : '' }}>Inactive</option>
                     <option value="graduated" {{ request('status') == 'graduated' ? 'selected' : '' }}>Graduated</option>

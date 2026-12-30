@@ -50,16 +50,11 @@ class LeadershipDashboardReportService
             ->with('teacher')
             ->get();
 
-        // Operational roster: active students only, excluding students parked in the Unreconciled Holding Area
-        $allActiveStudents = Student::where('school_id', $school->id)
-            ->where('status', 'active')
+        // Single source of truth: operational active students (excludes Holding Area)
+        $holdingCount = Student::inHolding($school->id)->count();
+        $students = Student::operationalActive($school->id)
             ->with(['currentEnrollment.class.teacher'])
             ->get();
-
-        $holdingCount = $allActiveStudents->filter(fn (Student $s) => $this->isHoldingStudent($s))->count();
-        $students = $allActiveStudents
-            ->reject(fn (Student $s) => $this->isHoldingStudent($s))
-            ->values();
 
         // Pre-compute canonical grade & stream once per student (exact parity with Student Management)
         $placements = [];
@@ -556,13 +551,11 @@ class LeadershipDashboardReportService
     {
         $classMapping = app(StudentClassMappingService::class);
 
-        $students = Student::where('school_id', $school->id)
-            ->where('status', 'active')
+        $students = Student::operationalActive($school->id)
             ->with(['currentEnrollment.class'])
             ->orderBy('last_name')
             ->orderBy('first_name')
-            ->get()
-            ->reject(fn (Student $s) => $this->isHoldingStudent($s));
+            ->get();
 
         $targetGrade = ! empty($params['grade'])
             ? ($classMapping->canonicalDisplayGrade($params['grade']) ?? trim((string) $params['grade']))

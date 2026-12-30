@@ -61,12 +61,9 @@ class YearEndProcessController extends Controller
             ->where('status', 'permanently_exited')
             ->count();
 
-        $totalActiveStudents = Student::where('school_id', $school->id)
-            ->where('status', 'active')
-            ->count();
+        $totalActiveStudents = Student::operationalActive($school->id)->count();
 
-        $graduatingCandidateCount = Student::where('school_id', $school->id)
-            ->where('status', 'active')
+        $graduatingCandidateCount = Student::operationalActive($school->id)
             ->whereIn('grade', YearEndProcessingService::GRADUATING_GRADES)
             ->count();
 
