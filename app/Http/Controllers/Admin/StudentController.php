@@ -64,6 +64,23 @@ class StudentController extends Controller
             }
         }
 
+        $needsPlacementLookup = $request->filled('grade') || $request->filled('stream') || $request->filled('class_name');
+        $activeEnrolledStudentIds = [];
+        $latestActiveEnrollmentIds = [];
+
+        if ($needsPlacementLookup) {
+            // Mirror Student::currentEnrollment() exactly: ONLY each student's single latest active enrollment (MAX(id))
+            $latestActiveEnrollmentMap = DB::table('enrollments')
+                ->where('school_id', $school->id)
+                ->where('status', 'active')
+                ->groupBy('student_id')
+                ->selectRaw('student_id, MAX(id) as latest_id')
+                ->pluck('latest_id', 'student_id');
+
+            $activeEnrolledStudentIds = $latestActiveEnrollmentMap->keys()->all();
+            $latestActiveEnrollmentIds = $latestActiveEnrollmentMap->values()->all();
+        }
+
         if ($request->filled('grade')) {
             $rawGradeInput = trim((string) $request->input('grade'));
             $grade = $classMapping->canonicalDisplayGrade($rawGradeInput)
@@ -79,60 +96,39 @@ class StudentController extends Controller
                 $likePrefixes[] = 'Grade ' . $gm[1] . ' %';
             } elseif (strcasecmp($grade, 'Lower 6') === 0) {
                 $likePrefixes[] = 'Lower 6 %';
+                $likePrefixes[] = 'Lowers 6 %';
                 $likePrefixes[] = '5 Lower 6%';
                 $likePrefixes[] = 'Form 5 %';
             } elseif (strcasecmp($grade, 'Upper 6') === 0) {
                 $likePrefixes[] = 'Upper 6 %';
+                $likePrefixes[] = 'Uppers 6 %';
                 $likePrefixes[] = '6 Upper 6%';
                 $likePrefixes[] = 'Form 6 %';
             }
 
-            // Pre-resolve matching SchoolClass IDs for this school (fast indexed lookup)
-            $matchingClassIds = SchoolClass::where('school_id', $school->id)
-                ->where(function ($cq) use ($gradeAliases, $classAliases, $likePrefixes) {
-                    $cq->whereIn('grade', $gradeAliases)
-                        ->orWhereIn('name', $classAliases);
-                    foreach ($likePrefixes as $pfx) {
-                        $cq->orWhere('grade', 'like', $pfx)
-                            ->orWhere('name', 'like', $pfx);
-                    }
-                })
-                ->pluck('id')
-                ->all();
-
-            // Pre-resolve students with an active enrollment matching this grade/class
-            $enrolledMatchStudentIds = DB::table('enrollments')
-                ->where('school_id', $school->id)
-                ->where('status', 'active')
-                ->where(function ($eq) use ($matchingClassIds, $gradeAliases, $classAliases, $likePrefixes) {
-                    if (! empty($matchingClassIds)) {
-                        $eq->whereIn('class_id', $matchingClassIds);
-                    }
-                    $eq->orWhereIn('grade', $gradeAliases)
-                        ->orWhereIn('class_name', $classAliases);
-                    foreach ($likePrefixes as $pfx) {
-                        $eq->orWhere('grade', 'like', $pfx)
-                            ->orWhere('class_name', 'like', $pfx);
-                    }
-                })
-                ->distinct()
-                ->pluck('student_id')
-                ->all();
-
-            // Students who have an active enrollment in a DIFFERENT grade/class should NOT match via stale profile text
-            $activeEnrolledStudentIds = DB::table('enrollments')
-                ->where('school_id', $school->id)
-                ->where('status', 'active')
-                ->distinct()
-                ->pluck('student_id')
-                ->all();
+            // Match ONLY each student's single latest active enrollment (using authoritative class grade/name when linked)
+            $enrolledMatchStudentIds = empty($latestActiveEnrollmentIds)
+                ? []
+                : DB::table('enrollments as e')
+                    ->leftJoin('classes as c', 'c.id', '=', 'e.class_id')
+                    ->whereIn('e.id', $latestActiveEnrollmentIds)
+                    ->where(function ($eq) use ($gradeAliases, $classAliases, $likePrefixes) {
+                        $eq->whereIn(DB::raw('COALESCE(c.grade, e.grade)'), $gradeAliases)
+                            ->orWhereIn(DB::raw('COALESCE(c.name, e.class_name)'), $classAliases);
+                        foreach ($likePrefixes as $pfx) {
+                            $eq->orWhere(DB::raw('COALESCE(c.grade, e.grade)'), 'like', $pfx)
+                                ->orWhere(DB::raw('COALESCE(c.name, e.class_name)'), 'like', $pfx);
+                        }
+                    })
+                    ->pluck('e.student_id')
+                    ->all();
 
             $query->where(function ($q) use ($enrolledMatchStudentIds, $activeEnrolledStudentIds, $gradeAliases, $classAliases, $likePrefixes) {
                 if (! empty($enrolledMatchStudentIds)) {
                     $q->whereIn('students.id', $enrolledMatchStudentIds);
                 }
 
-                // Fallback to student profile grade/class_name for students without an active enrollment
+                // Fallback to student profile grade/class_name ONLY for students without any active enrollment
                 $q->orWhere(function ($profileQ) use ($activeEnrolledStudentIds, $gradeAliases, $classAliases, $likePrefixes) {
                     if (! empty($activeEnrolledStudentIds)) {
                         $profileQ->whereNotIn('students.id', $activeEnrolledStudentIds);
@@ -151,29 +147,29 @@ class StudentController extends Controller
 
         if ($request->filled('stream') || $request->filled('class_name')) {
             $stream = trim((string) ($request->input('stream') ?: $request->input('class_name')));
-            $matchingStreamClassIds = SchoolClass::where('school_id', $school->id)
-                ->where('name', $stream)
-                ->pluck('id')
-                ->all();
 
-            $enrolledStreamStudentIds = DB::table('enrollments')
-                ->where('school_id', $school->id)
-                ->where('status', 'active')
-                ->where(function ($eq) use ($matchingStreamClassIds, $stream) {
-                    if (! empty($matchingStreamClassIds)) {
-                        $eq->whereIn('class_id', $matchingStreamClassIds);
-                    }
-                    $eq->orWhere('class_name', $stream);
-                })
-                ->distinct()
-                ->pluck('student_id')
-                ->all();
+            // Match ONLY each student's single latest active enrollment display class (COALESCE(c.name, e.class_name))
+            $enrolledStreamStudentIds = empty($latestActiveEnrollmentIds)
+                ? []
+                : DB::table('enrollments as e')
+                    ->leftJoin('classes as c', 'c.id', '=', 'e.class_id')
+                    ->whereIn('e.id', $latestActiveEnrollmentIds)
+                    ->where(DB::raw('COALESCE(c.name, e.class_name)'), $stream)
+                    ->pluck('e.student_id')
+                    ->all();
 
-            $query->where(function ($q) use ($enrolledStreamStudentIds, $stream) {
+            $query->where(function ($q) use ($enrolledStreamStudentIds, $activeEnrolledStudentIds, $stream) {
                 if (! empty($enrolledStreamStudentIds)) {
                     $q->whereIn('students.id', $enrolledStreamStudentIds);
                 }
-                $q->orWhere('students.class_name', $stream);
+
+                // Fallback to student profile class_name ONLY for students without any active enrollment
+                $q->orWhere(function ($profileQ) use ($activeEnrolledStudentIds, $stream) {
+                    if (! empty($activeEnrolledStudentIds)) {
+                        $profileQ->whereNotIn('students.id', $activeEnrolledStudentIds);
+                    }
+                    $profileQ->where('students.class_name', $stream);
+                });
             });
         }
 
