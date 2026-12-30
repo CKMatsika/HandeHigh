@@ -55,10 +55,6 @@ class StudentGuardianController extends Controller
                     ],
                 ]);
 
-                if ($isPrimary) {
-                    $student->update(['guardian_id' => $guardian->id]);
-                }
-
                 AuditLog::create([
                     'school_id' => $school->id,
                     'user_id' => $user?->id,
@@ -142,10 +138,6 @@ class StudentGuardianController extends Controller
                 ],
             ]);
 
-            if ($isPrimary) {
-                $student->update(['guardian_id' => $guardian->id]);
-            }
-
             AuditLog::create([
                 'school_id' => $school->id,
                 'user_id' => $user?->id,
@@ -228,10 +220,6 @@ class StudentGuardianController extends Controller
                 'is_primary' => $isPrimary,
             ]);
 
-            if ($isPrimary) {
-                $student->update(['guardian_id' => $guardian->id]);
-            }
-
             AuditLog::create([
                 'school_id' => $school->id,
                 'user_id' => $user?->id,
@@ -264,15 +252,6 @@ class StudentGuardianController extends Controller
 
         DB::transaction(function () use ($student, $guardian, $school, $user) {
             $student->guardians()->detach($guardian->id);
-
-            if ((int) $student->guardian_id === (int) $guardian->id) {
-                $nextGuardianId = DB::table('guardian_student')
-                    ->where('student_id', $student->id)
-                    ->orderByDesc('is_primary')
-                    ->value('guardian_id');
-
-                $student->update(['guardian_id' => $nextGuardianId]);
-            }
 
             AuditLog::create([
                 'school_id' => $school->id,

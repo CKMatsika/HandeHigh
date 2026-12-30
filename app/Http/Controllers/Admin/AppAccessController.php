@@ -38,7 +38,7 @@ class AppAccessController extends Controller
         $statusFilter = (string) $request->input('status', '');
 
         $baseQuery = Guardian::where('school_id', $school->id)
-            ->with(['user:id,name,phone,email,is_active,must_change_password', 'students:id,first_name,last_name,grade,class_name']);
+            ->with(['user:id,name,phone,email,is_active,must_change_password', 'students']);
 
         if ($search !== '') {
             $like = '%' . $search . '%';

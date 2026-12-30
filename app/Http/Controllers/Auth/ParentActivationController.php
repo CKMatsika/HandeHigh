@@ -71,7 +71,7 @@ class ParentActivationController extends Controller
         $last9 = substr($canonicalPhone, -9);
 
         // Find all guardian records matching this mobile number (tolerant of spaces, dashes, +263, leading 0)
-        $matchingGuardians = Guardian::with(['students:id,school_id,first_name,last_name,grade,class_name,admission_number', 'user'])
+        $matchingGuardians = Guardian::with(['students', 'user'])
             ->whereNotNull('phone')
             ->where('phone', '!=', '')
             ->whereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', '') LIKE ?", ['%' . $last9])
@@ -88,14 +88,9 @@ class ParentActivationController extends Controller
                 ->withInput();
         }
 
-        // Collect all students linked via guardian_student pivot OR students.guardian_id
+        // Collect all students linked via guardian_student pivot table
         $guardianIds = $matchingGuardians->pluck('id')->all();
-        $pivotStudents = $matchingGuardians->flatMap(fn (Guardian $g) => $g->students);
-        $directStudents = Student::whereIn('guardian_id', $guardianIds)
-            ->select(['id', 'school_id', 'first_name', 'last_name', 'grade', 'class_name', 'admission_number'])
-            ->get();
-
-        $allChildren = $pivotStudents->concat($directStudents)->unique('id')->values();
+        $allChildren = $matchingGuardians->flatMap(fn (Guardian $g) => $g->students)->unique('id')->values();
 
         if ($allChildren->isEmpty()) {
             RateLimiter::hit($throttleKey, 60);

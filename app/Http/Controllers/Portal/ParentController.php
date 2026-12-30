@@ -40,15 +40,12 @@ class ParentController extends Controller
                 ->whereIn('guardian_id', $guardianIds)
                 ->pluck('student_id')
                 ->all();
-            $students = Student::where('school_id', $school->id)
-                ->where(function ($q) use ($guardianIds, $pivotStudentIds) {
-                    $q->whereIn('guardian_id', $guardianIds);
-                    if (! empty($pivotStudentIds)) {
-                        $q->orWhereIn('id', $pivotStudentIds);
-                    }
-                })
-                ->with(['enrollments.class', 'invoices', 'results'])
-                ->get();
+            $students = empty($pivotStudentIds)
+                ? collect()
+                : Student::where('school_id', $school->id)
+                    ->whereIn('id', $pivotStudentIds)
+                    ->with(['enrollments.class', 'invoices', 'results'])
+                    ->get();
             
             // Get all invoices for guardian's children
             $studentIds = $students->pluck('id');
