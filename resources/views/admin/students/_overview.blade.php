@@ -88,19 +88,304 @@
     <div class="space-y-4">
         <!-- Guardians -->
         <div class="rounded-2xl border border-slate-800 bg-slate-900/80 p-6">
-            <h3 class="text-sm font-semibold text-slate-300 mb-3">Guardians</h3>
-            @forelse($student->guardians as $guardian)
-                <div class="flex items-center gap-3 py-2">
-                    <div class="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-slate-300 text-xs font-bold">{{ strtoupper(substr($guardian->name ?? $guardian->first_name ?? '?', 0, 1)) }}</div>
-                    <div>
-                        <p class="text-slate-200 text-sm">{{ $guardian->name ?? $guardian->first_name . ' ' . $guardian->last_name }}</p>
-                        <p class="text-slate-500 text-xs">{{ $guardian->pivot->relationship ?? '' }} {{ $guardian->pivot->is_primary ? '(Primary)' : '' }}</p>
+            <div class="flex items-center justify-between gap-2 mb-3">
+                <h3 class="text-sm font-semibold text-slate-300">Guardians &amp; Parents</h3>
+                @if($student->status !== 'archived')
+                    <button type="button" onclick="openAddGuardianModal()"
+                            class="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500 transition">
+                        + Add Guardian
+                    </button>
+                @endif
+            </div>
+
+            <div class="space-y-3">
+                @forelse($student->guardians as $guardian)
+                    @php
+                        $gFullName = trim(($guardian->first_name ?? '') . ' ' . ($guardian->last_name ?? '')) ?: ($guardian->name ?? 'Guardian');
+                        $gHasPhone = ! empty(trim((string) $guardian->phone));
+                        $gActivated = $guardian->user && $guardian->user->is_active && ! $guardian->user->must_change_password;
+                    @endphp
+                    <div class="rounded-xl border border-slate-800 bg-slate-950/40 p-3 space-y-2">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                <div class="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 text-xs font-bold shrink-0">
+                                    {{ strtoupper(substr($gFullName, 0, 1)) }}
+                                </div>
+                                <div class="min-w-0">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <p class="text-slate-100 text-sm font-semibold truncate">{{ $gFullName }}</p>
+                                        @if($guardian->pivot->is_primary)
+                                            <span class="rounded-full bg-indigo-500/20 border border-indigo-500/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">Primary</span>
+                                        @endif
+                                    </div>
+                                    <p class="text-slate-400 text-[11px]">{{ $guardian->pivot->relationship ?: 'Guardian' }}</p>
+                                </div>
+                            </div>
+                            @if($gActivated)
+                                <span class="shrink-0 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">App Active</span>
+                            @elseif($gHasPhone)
+                                <span class="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">Pending App</span>
+                            @else
+                                <span class="shrink-0 rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">No Mobile</span>
+                            @endif
+                        </div>
+
+                        <div class="text-xs text-slate-300 space-y-0.5 pl-10">
+                            <div>Mobile: <span class="font-mono text-slate-100">{{ $gHasPhone ? $guardian->phone : 'Not set' }}</span></div>
+                            @if($guardian->email)
+                                <div class="text-[11px] text-slate-400 truncate">{{ $guardian->email }}</div>
+                            @endif
+                        </div>
+
+                        @if($student->status !== 'archived')
+                            <div class="flex items-center justify-end gap-2 pt-1 border-t border-slate-800/80">
+                                <button type="button"
+                                        data-guardian-action="{{ route('admin.students.guardians.update', [$student, $guardian]) }}"
+                                        data-guardian-first="{{ $guardian->first_name }}"
+                                        data-guardian-last="{{ $guardian->last_name }}"
+                                        data-guardian-phone="{{ $guardian->phone }}"
+                                        data-guardian-email="{{ $guardian->email }}"
+                                        data-guardian-address="{{ $guardian->address }}"
+                                        data-guardian-rel="{{ $guardian->pivot->relationship ?: 'Guardian' }}"
+                                        data-guardian-primary="{{ $guardian->pivot->is_primary ? '1' : '0' }}"
+                                        onclick="openEditGuardianModal(this)"
+                                        class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700 transition">
+                                    Edit
+                                </button>
+                                <form method="POST" action="{{ route('admin.students.guardians.destroy', [$student, $guardian]) }}" class="inline"
+                                      onsubmit="return confirm('Unlink {{ addslashes($gFullName) }} from {{ addslashes($student->full_name) }}?');">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 transition">
+                                        Unlink
+                                    </button>
+                                </form>
+                            </div>
+                        @endif
                     </div>
-                </div>
-            @empty
-                <p class="text-slate-500 text-sm">No guardians linked.</p>
-            @endforelse
+                @empty
+                    <p class="text-slate-400 text-xs">No guardian registered yet. Click <strong>+ Add Guardian</strong> to add a parent's mobile number so they can activate the Parent App.</p>
+                @endforelse
+            </div>
         </div>
+
+        @if($student->status !== 'archived')
+            <!-- Add Guardian Modal -->
+            <div id="addGuardianModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+                <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h3 class="text-base font-semibold text-slate-100">Add Guardian for {{ $student->full_name }}</h3>
+                            <p class="text-xs text-slate-400 mt-0.5">Registering a mobile number enables Parent App activation automatically.</p>
+                        </div>
+                        <button type="button" onclick="closeAddGuardianModal()" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100">✕</button>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 text-xs">
+                        <button type="button" id="addGuardianTabNew" onclick="switchAddGuardianMode('new')"
+                                class="rounded-lg border border-indigo-500 bg-indigo-600/20 px-3 py-1.5 font-semibold text-slate-100">
+                            New Guardian
+                        </button>
+                        <button type="button" id="addGuardianTabExisting" onclick="switchAddGuardianMode('existing')"
+                                class="rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-1.5 font-medium text-slate-300">
+                            Link Existing
+                        </button>
+                    </div>
+
+                    <!-- New Guardian Form -->
+                    <form id="addGuardianNewForm" method="POST" action="{{ route('admin.students.guardians.store', $student) }}" class="space-y-3 text-xs">
+                        @csrf
+                        <input type="hidden" name="mode" value="new">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-300 mb-1">First Name *</label>
+                                <input type="text" name="first_name" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                            </div>
+                            <div>
+                                <label class="block text-slate-300 mb-1">Last Name *</label>
+                                <input type="text" name="last_name" value="{{ $student->last_name }}" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-slate-300 mb-1">Mobile Number * <span class="text-slate-400">(for Parent App &amp; WhatsApp)</span></label>
+                            <input type="tel" name="phone" required placeholder="e.g. 077 123 4567" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-300 mb-1">Relationship</label>
+                                <select name="relationship" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                                    <option value="Mother">Mother</option>
+                                    <option value="Father">Father</option>
+                                    <option value="Guardian" selected>Guardian</option>
+                                    <option value="Sponsor">Sponsor</option>
+                                    <option value="Relative">Relative</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-slate-300 mb-1">Email <span class="text-slate-400">(optional)</span></label>
+                                <input type="email" name="email" placeholder="parent@email.com" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-slate-300 mb-1">Address <span class="text-slate-400">(optional)</span></label>
+                            <input type="text" name="address" placeholder="Residential address" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                        </div>
+                        <label class="inline-flex items-center gap-2 text-slate-300">
+                            <input type="checkbox" name="is_primary" value="1" checked class="rounded border-slate-600 bg-slate-900 text-indigo-500">
+                            <span>Set as Primary Guardian (used for statements &amp; reminders)</span>
+                        </label>
+                        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                            <button type="button" onclick="closeAddGuardianModal()" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800">Cancel</button>
+                            <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-500">Save Guardian</button>
+                        </div>
+                    </form>
+
+                    <!-- Link Existing Guardian Form -->
+                    <form id="addGuardianExistingForm" method="POST" action="{{ route('admin.students.guardians.store', $student) }}" class="hidden space-y-3 text-xs">
+                        @csrf
+                        <input type="hidden" name="mode" value="existing">
+                        <div>
+                            <label class="block text-slate-300 mb-1">Select Existing Guardian *</label>
+                            <select name="existing_guardian_id" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                                <option value="">Choose a guardian...</option>
+                                @foreach(($availableGuardians ?? collect()) as $ag)
+                                    <option value="{{ $ag->id }}">
+                                        {{ trim($ag->first_name . ' ' . $ag->last_name) }}{{ $ag->phone ? ' · ' . $ag->phone : '' }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-slate-300 mb-1">Relationship</label>
+                            <select name="relationship" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                                <option value="Mother">Mother</option>
+                                <option value="Father">Father</option>
+                                <option value="Guardian" selected>Guardian</option>
+                                <option value="Sponsor">Sponsor</option>
+                                <option value="Relative">Relative</option>
+                            </select>
+                        </div>
+                        <label class="inline-flex items-center gap-2 text-slate-300">
+                            <input type="checkbox" name="is_primary" value="1" class="rounded border-slate-600 bg-slate-900 text-indigo-500">
+                            <span>Set as Primary Guardian</span>
+                        </label>
+                        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                            <button type="button" onclick="closeAddGuardianModal()" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800">Cancel</button>
+                            <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-500">Link Guardian</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Edit Guardian Modal -->
+            <div id="editGuardianModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+                <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h3 class="text-base font-semibold text-slate-100">Edit Guardian Details</h3>
+                            <p class="text-xs text-slate-400 mt-0.5">Changes sync automatically with the Parent App login if already activated.</p>
+                        </div>
+                        <button type="button" onclick="closeEditGuardianModal()" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100">✕</button>
+                    </div>
+
+                    <form id="editGuardianForm" method="POST" action="" class="space-y-3 text-xs">
+                        @csrf
+                        @method('PUT')
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-300 mb-1">First Name *</label>
+                                <input type="text" id="editGuardianFirst" name="first_name" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                            </div>
+                            <div>
+                                <label class="block text-slate-300 mb-1">Last Name *</label>
+                                <input type="text" id="editGuardianLast" name="last_name" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-slate-300 mb-1">Mobile Number *</label>
+                            <input type="tel" id="editGuardianPhone" name="phone" required class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-300 mb-1">Relationship</label>
+                                <input type="text" id="editGuardianRel" name="relationship" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                            </div>
+                            <div>
+                                <label class="block text-slate-300 mb-1">Email</label>
+                                <input type="email" id="editGuardianEmail" name="email" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-slate-300 mb-1">Address</label>
+                            <input type="text" id="editGuardianAddress" name="address" class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                        </div>
+                        <label class="inline-flex items-center gap-2 text-slate-300">
+                            <input type="checkbox" id="editGuardianPrimary" name="is_primary" value="1" class="rounded border-slate-600 bg-slate-900 text-indigo-500">
+                            <span>Set as Primary Guardian</span>
+                        </label>
+                        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                            <button type="button" onclick="closeEditGuardianModal()" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800">Cancel</button>
+                            <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-500">Save Changes</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <script>
+                function openAddGuardianModal() {
+                    var m = document.getElementById('addGuardianModal');
+                    if (!m) return;
+                    switchAddGuardianMode('new');
+                    m.classList.remove('hidden');
+                    m.classList.add('flex');
+                }
+                function closeAddGuardianModal() {
+                    var m = document.getElementById('addGuardianModal');
+                    if (!m) return;
+                    m.classList.add('hidden');
+                    m.classList.remove('flex');
+                }
+                function switchAddGuardianMode(mode) {
+                    var newForm = document.getElementById('addGuardianNewForm');
+                    var existForm = document.getElementById('addGuardianExistingForm');
+                    var tabNew = document.getElementById('addGuardianTabNew');
+                    var tabExist = document.getElementById('addGuardianTabExisting');
+                    if (!newForm || !existForm) return;
+                    if (mode === 'existing') {
+                        newForm.classList.add('hidden');
+                        existForm.classList.remove('hidden');
+                        tabExist.classList.add('border-indigo-500', 'bg-indigo-600/20', 'font-semibold', 'text-slate-100');
+                        tabNew.classList.remove('border-indigo-500', 'bg-indigo-600/20', 'font-semibold');
+                    } else {
+                        existForm.classList.add('hidden');
+                        newForm.classList.remove('hidden');
+                        tabNew.classList.add('border-indigo-500', 'bg-indigo-600/20', 'font-semibold', 'text-slate-100');
+                        tabExist.classList.remove('border-indigo-500', 'bg-indigo-600/20', 'font-semibold');
+                    }
+                }
+                function openEditGuardianModal(btn) {
+                    var m = document.getElementById('editGuardianModal');
+                    var form = document.getElementById('editGuardianForm');
+                    if (!m || !form) return;
+                    form.action = btn.getAttribute('data-guardian-action') || '';
+                    document.getElementById('editGuardianFirst').value = btn.getAttribute('data-guardian-first') || '';
+                    document.getElementById('editGuardianLast').value = btn.getAttribute('data-guardian-last') || '';
+                    document.getElementById('editGuardianPhone').value = btn.getAttribute('data-guardian-phone') || '';
+                    document.getElementById('editGuardianEmail').value = btn.getAttribute('data-guardian-email') || '';
+                    document.getElementById('editGuardianAddress').value = btn.getAttribute('data-guardian-address') || '';
+                    document.getElementById('editGuardianRel').value = btn.getAttribute('data-guardian-rel') || 'Guardian';
+                    document.getElementById('editGuardianPrimary').checked = btn.getAttribute('data-guardian-primary') === '1';
+                    m.classList.remove('hidden');
+                    m.classList.add('flex');
+                }
+                function closeEditGuardianModal() {
+                    var m = document.getElementById('editGuardianModal');
+                    if (!m) return;
+                    m.classList.add('hidden');
+                    m.classList.remove('flex');
+                }
+            </script>
+        @endif
 
         <!-- Finance & Debtor Overview -->
         <div class="rounded-2xl border border-slate-800 bg-slate-900/80 p-6">

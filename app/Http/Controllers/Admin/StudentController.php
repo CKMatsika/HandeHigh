@@ -161,13 +161,20 @@ class StudentController extends Controller
         if (!$school || $student->school_id !== $school->id) abort(403);
 
         $student->load([
-            'house', 'guardians', 'enrollments.class', 'currentEnrollment.class',
+            'house', 'guardians.user:id,is_active,must_change_password', 'enrollments.class', 'currentEnrollment.class',
             'currentPositions', 'currentClubs', 'currentSports',
             'allocatedAssets.schoolAsset', 'libraryAccess',
             'currentBedAssignment.bed.dormitory',
         ]);
 
         $activeTab = request('tab', 'overview');
+        $availableGuardians = $activeTab === 'overview'
+            ? Guardian::where('school_id', $school->id)
+                ->select(['id', 'first_name', 'last_name', 'phone', 'email'])
+                ->orderBy('last_name')
+                ->orderBy('first_name')
+                ->get()
+            : collect();
         $currentYear = date('Y');
         $placementYear = (string) ($student->currentEnrollment?->academic_year ?: $currentYear);
         $classes = SchoolClass::where('school_id', $school->id)
@@ -422,7 +429,7 @@ class StudentController extends Controller
 
         return view('admin.students.show', compact(
             'school', 'student', 'activeTab', 'currentYear', 'currentTerm', 
-            'allSubjects', 'dormitories', 'schoolAssets', 'classes',
+            'allSubjects', 'dormitories', 'schoolAssets', 'classes', 'availableGuardians',
             'financeSummary', 'invoices', 'payments', 'creditNotes', 
             'statementData', 'statementYears', 'glEntries', 'studentLedgerEntries'
         ));

@@ -264,6 +264,9 @@ Route::middleware(['auth'])->group(function () {
             Route::post('students/{student}/add-subject', [AdminStudentController::class, 'addSubject'])->name('students.add-subject');
             Route::delete('students/{student}/remove-subject/{subject}', [AdminStudentController::class, 'removeSubject'])->name('students.remove-subject');
             Route::post('students/{student}/move-class', [AdminStudentController::class, 'moveClass'])->name('students.move-class');
+            Route::post('students/{student}/guardians', [\App\Http\Controllers\Admin\StudentGuardianController::class, 'store'])->name('students.guardians.store');
+            Route::put('students/{student}/guardians/{guardian}', [\App\Http\Controllers\Admin\StudentGuardianController::class, 'update'])->name('students.guardians.update');
+            Route::delete('students/{student}/guardians/{guardian}', [\App\Http\Controllers\Admin\StudentGuardianController::class, 'destroy'])->name('students.guardians.destroy');
             Route::post('students/{student}/promote', [AdminStudentController::class, 'promote'])->name('students.promote');
             Route::post('students/{student}/demote', [AdminStudentController::class, 'demote'])->name('students.demote');
             Route::get('students/{student}/transfer', [AdminStudentController::class, 'transferForm'])->name('students.transfer-form');
