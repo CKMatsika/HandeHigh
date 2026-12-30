@@ -2117,10 +2117,20 @@ class InvoiceController extends Controller
             ->get(['id', 'student_id', 'number', 'total_amount', 'status'])
             ->keyBy('student_id');
 
-        // Latest active enrollment per student for resolving residency / grade / class
-        $activeEnrollmentsByStudent = Enrollment::with(['class:id,school_id,grade,name'])
+        // Latest active enrollment per student for resolving residency / grade / class.
+        // When generating for a specific academic year in all_active mode and target-year enrollments exist
+        // (e.g. after 2026 -> 2027 rollover), scope strictly to target-year active enrollments so graduated
+        // prior-year students are never billed.
+        $enrollmentQuery = Enrollment::with(['class:id,school_id,grade,name'])
             ->where('school_id', $school->id)
-            ->where('status', 'active')
+            ->where('status', 'active');
+
+        if ($cohortMode === 'all_active'
+            && Enrollment::where('school_id', $school->id)->where('academic_year', $targetYear)->where('status', 'active')->exists()) {
+            $enrollmentQuery->where('academic_year', $targetYear);
+        }
+
+        $activeEnrollmentsByStudent = $enrollmentQuery
             ->orderByDesc('id')
             ->get([
                 'id', 'school_id', 'student_id', 'class_id', 'academic_year', 'term',

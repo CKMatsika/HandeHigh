@@ -30,6 +30,20 @@
         </div>
     </div>
 
+    @if(session('year_end_executed_target_year'))
+        @php($rolledYear = session('year_end_executed_target_year'))
+        <div class="rounded-2xl border border-emerald-500/40 bg-emerald-950/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs text-emerald-100">
+                <p class="font-semibold text-sm text-emerald-200">{{ $rolledYear }} Rollover Complete — Ready for Term 1 {{ $rolledYear }} Invoicing</p>
+                <p class="mt-0.5 text-emerald-100/80">Make sure your {{ $rolledYear }} Accounting Period is Open and {{ $rolledYear }} Term 1 Fee Structures are ready, then preview and bulk-generate Term 1 {{ $rolledYear }} invoices in one click. All prior-year records remain fully editable for ongoing reconciliations.</p>
+            </div>
+            <a href="{{ route('admin.invoices.auto-generate', ['cohort_mode' => 'all_active', 'target_academic_year' => $rolledYear, 'target_term' => 'Term 1', 'pricing_mode' => 'term_schedule_only', 'preview' => 1]) }}"
+               class="shrink-0 inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-white transition shadow-md">
+                <span>Auto-Generate Term 1 {{ $rolledYear }} Invoices →</span>
+            </a>
+        </div>
+    @endif
+
     <!-- Metric Stat Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <!-- Active Students -->

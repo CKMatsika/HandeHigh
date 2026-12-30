@@ -237,7 +237,8 @@ class YearEndProcessController extends Controller
         $this->yearEndService->executeTransitionBatch($process, $user);
 
         return redirect()->route('admin.year-end.index')
-            ->with('success', "Year-End Process for {$process->source_academic_year} → {$process->target_academic_year} executed successfully! Students have been promoted and graduating leavers are now in the Clearance Center.");
+            ->with('success', "Year-End Process for {$process->source_academic_year} → {$process->target_academic_year} executed successfully! Students have been promoted and graduating leavers are now in the Clearance Center. Historical {$process->source_academic_year} invoices, payments, and GL records remain intact and editable.")
+            ->with('year_end_executed_target_year', $process->target_academic_year);
     }
 
     /**
