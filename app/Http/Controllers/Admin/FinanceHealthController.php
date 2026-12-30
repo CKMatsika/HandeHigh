@@ -192,6 +192,30 @@ class FinanceHealthController extends Controller
         $totalUnmatchedBankCount = (int) $unmatchedBankRows->sum('pending_count');
         $totalUnmatchedBankAmount = (float) $unmatchedBankRows->sum('pending_total');
 
+        // 5. Latest local backup & system runtime status
+        $latestBackup = null;
+        $backupDir = storage_path('app/backups');
+        if (is_dir($backupDir)) {
+            $files = glob($backupDir . DIRECTORY_SEPARATOR . '*.{sql,gz,zip}', GLOB_BRACE) ?: [];
+            if (! empty($files)) {
+                usort($files, fn ($a, $b) => filemtime($b) <=> filemtime($a));
+                $newest = $files[0];
+                $latestBackup = [
+                    'name' => basename($newest),
+                    'modified_at' => date('Y-m-d H:i', filemtime($newest)),
+                    'size_kb' => round(filesize($newest) / 1024, 1),
+                    'count' => count($files),
+                ];
+            }
+        }
+
+        $systemInfo = [
+            'laravel' => app()->version(),
+            'php' => PHP_VERSION,
+            'queue' => config('queue.default'),
+            'cache' => config('cache.default'),
+        ];
+
         return view('admin.finance.health-check', [
             'school' => $school,
             'yearOptions' => $yearOptions,
@@ -208,6 +232,8 @@ class FinanceHealthController extends Controller
             'unmatchedBankRows' => $unmatchedBankRows,
             'totalUnmatchedBankCount' => $totalUnmatchedBankCount,
             'totalUnmatchedBankAmount' => $totalUnmatchedBankAmount,
+            'latestBackup' => $latestBackup,
+            'systemInfo' => $systemInfo,
         ]);
     }
 

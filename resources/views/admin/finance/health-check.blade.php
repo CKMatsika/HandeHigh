@@ -276,5 +276,27 @@
                 </p>
             @endif
         </section>
+
+        {{-- Section 5: System & Backup Status --}}
+        <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-base font-semibold text-slate-100">5. System Runtime &amp; Backup Status</h2>
+                    <p class="text-xs text-slate-400 mt-0.5">
+                        @if($latestBackup)
+                            Latest local backup: <strong class="text-slate-200">{{ $latestBackup['name'] }}</strong> ({{ $latestBackup['modified_at'] }}, {{ number_format($latestBackup['size_kb'], 1) }} KB · {{ $latestBackup['count'] }} archive(s) retained).
+                        @else
+                            No local file backup found in <code>storage/app/backups</code> (managed database backups are handled by Laravel Cloud; you can also run <code>php artisan backup:database --compress</code> anytime).
+                        @endif
+                    </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                    <span class="rounded-full border border-slate-700 bg-slate-800 px-3 py-1">Laravel {{ $systemInfo['laravel'] }}</span>
+                    <span class="rounded-full border border-slate-700 bg-slate-800 px-3 py-1">PHP {{ $systemInfo['php'] }}</span>
+                    <span class="rounded-full border border-slate-700 bg-slate-800 px-3 py-1">Queue: {{ $systemInfo['queue'] }}</span>
+                    <span class="rounded-full border border-slate-700 bg-slate-800 px-3 py-1">Cache: {{ $systemInfo['cache'] }}</span>
+                </div>
+            </div>
+        </section>
     </div>
 @endsection
