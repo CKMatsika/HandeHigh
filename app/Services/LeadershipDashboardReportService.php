@@ -15,21 +15,57 @@ use Illuminate\Support\Collection;
 
 class LeadershipDashboardReportService
 {
+    private function isHoldingStudent(Student $s): bool
+    {
+        $rawGrade = trim((string) $s->getRawOriginal('grade'));
+        $rawClass = trim((string) $s->getRawOriginal('class_name'));
+
+        return strcasecmp($rawGrade, 'Holding') === 0
+            || strcasecmp($rawClass, 'Unreconciled Holding') === 0;
+    }
+
+    private function resolveCanonicalPlacement(Student $s, StudentClassMappingService $classMapping): array
+    {
+        $enr = $s->currentEnrollment;
+        $rawGrade = $enr?->class?->grade ?: ($enr?->grade ?: $s->getRawOriginal('grade'));
+        $rawClass = $enr?->class?->name ?: ($enr?->class_name ?: $s->getRawOriginal('class_name'));
+
+        $grade = $classMapping->canonicalDisplayGrade($rawGrade ?: $rawClass) ?? (filled($rawGrade) ? trim((string) $rawGrade) : 'Unassigned');
+        $stream = $classMapping->canonicalStreamName($rawClass) ?? (filled($rawClass) ? trim((string) $rawClass) : 'Unassigned');
+
+        return [
+            'grade' => $grade,
+            'stream' => $stream,
+        ];
+    }
+
     /**
      * Get comprehensive Enrollment Report broken down by Class, Gender, and Stream.
      */
     public function getEnrollmentReport(School $school): array
     {
+        $classMapping = app(StudentClassMappingService::class);
+
         $classes = SchoolClass::where('school_id', $school->id)
             ->with('teacher')
             ->get();
 
-        // This dashboard is an operational roster: archived and inactive profiles
-        // must not inflate current grade, stream, gender, or residency totals.
-        $students = Student::where('school_id', $school->id)
+        // Operational roster: active students only, excluding students parked in the Unreconciled Holding Area
+        $allActiveStudents = Student::where('school_id', $school->id)
             ->where('status', 'active')
             ->with(['currentEnrollment.class.teacher'])
             ->get();
+
+        $holdingCount = $allActiveStudents->filter(fn (Student $s) => $this->isHoldingStudent($s))->count();
+        $students = $allActiveStudents
+            ->reject(fn (Student $s) => $this->isHoldingStudent($s))
+            ->values();
+
+        // Pre-compute canonical grade & stream once per student (exact parity with Student Management)
+        $placements = [];
+        foreach ($students as $s) {
+            $placements[$s->id] = $this->resolveCanonicalPlacement($s, $classMapping);
+        }
 
         $totalStudents = $students->count();
         $maleStudents = $students->filter(fn ($s) => strtolower($s->gender ?? '') === 'male')->count();
@@ -43,11 +79,11 @@ class LeadershipDashboardReportService
         $dayScholars = $totalStudents - $boarders;
         $activeStudents = $totalStudents;
 
-        // Standard secondary grades order
-        $standardGradeOrder = ['Form 1', 'Form 2', 'Form 3', 'Form 4', 'Form 5', 'Form 6'];
-        $foundGrades = $classes->pluck('grade')
-            ->concat($students->map(fn ($s) => $s->grade ?: $s->currentEnrollment?->grade))
-            ->filter()
+        // Standard Zimbabwe secondary grades order
+        $standardGradeOrder = ['Form 1', 'Form 2', 'Form 3', 'Form 4', 'Lower 6', 'Upper 6'];
+        $foundGrades = $classes->map(fn ($c) => $classMapping->canonicalDisplayGrade($c->grade ?: $c->name))
+            ->concat($students->map(fn ($s) => $placements[$s->id]['grade']))
+            ->filter(fn ($g) => filled($g) && strcasecmp((string) $g, 'Holding') !== 0)
             ->unique();
 
         $sortedGrades = $foundGrades->sort(function ($a, $b) use ($standardGradeOrder) {
@@ -65,25 +101,29 @@ class LeadershipDashboardReportService
             $sortedGrades = collect($standardGradeOrder);
         }
 
-        $standardStreams = ['North', 'South', 'East', 'West'];
+        $streamOrder = [
+            'North' => 1, 'East' => 2, 'South' => 3, 'West' => 4,
+            'Arts' => 5, 'Commercials' => 6, 'Sciences' => 7,
+        ];
         $byGrade = [];
         $streamAggregates = [];
 
         foreach ($sortedGrades as $grade) {
-            $gradeClasses = $classes->filter(fn ($c) => strcasecmp($c->grade, $grade) === 0);
-            $gradeStudents = $students->filter(function ($s) use ($grade) {
-                $g = $s->grade ?: $s->currentEnrollment?->grade;
-                return strcasecmp($g ?? '', $grade) === 0;
-            });
+            $gradeClasses = $classes->filter(fn ($c) => strcasecmp((string) $classMapping->canonicalDisplayGrade($c->grade ?: $c->name), $grade) === 0);
+            $gradeStudents = $students->filter(fn ($s) => strcasecmp($placements[$s->id]['grade'], $grade) === 0);
 
-            // Find streams in this grade
-            $gradeStreams = $gradeClasses->pluck('name')
-                ->concat($gradeStudents->map(fn ($s) => $s->class_name ?: $s->currentEnrollment?->class_name ?: $s->currentEnrollment?->class?->name))
+            // Canonical streams in this grade (combines "North" + "Form 2 North", "Lowers 6 Sciences" + "Lower 6 Sciences", etc.)
+            $gradeStreams = $gradeStudents->map(fn ($s) => $placements[$s->id]['stream'])
+                ->concat($gradeClasses->map(fn ($c) => $classMapping->canonicalStreamName($c->name)))
                 ->filter()
-                ->unique();
+                ->unique()
+                ->sortBy(fn ($st) => sprintf('%02d_%s', $streamOrder[$st] ?? 99, $st))
+                ->values();
 
             if ($gradeStreams->isEmpty()) {
-                $gradeStreams = collect($standardStreams);
+                $gradeStreams = in_array($grade, ['Lower 6', 'Upper 6'], true)
+                    ? collect(['Arts', 'Commercials', 'Sciences'])
+                    : collect(['North', 'East', 'South', 'West']);
             }
 
             $streamsData = [];
@@ -93,13 +133,10 @@ class LeadershipDashboardReportService
             $gradeDay = 0;
 
             foreach ($gradeStreams as $stream) {
-                $matchingClass = $gradeClasses->first(fn ($c) => strcasecmp($c->name, $stream) === 0);
+                $matchingClass = $gradeClasses->first(fn ($c) => strcasecmp((string) $classMapping->canonicalStreamName($c->name), $stream) === 0);
                 $teacherName = $matchingClass?->teacher?->name;
 
-                $streamStudents = $gradeStudents->filter(function ($s) use ($stream) {
-                    $stName = $s->class_name ?: $s->currentEnrollment?->class_name ?: $s->currentEnrollment?->class?->name;
-                    return strcasecmp($stName ?? '', $stream) === 0;
-                });
+                $streamStudents = $gradeStudents->filter(fn ($s) => strcasecmp($placements[$s->id]['stream'], $stream) === 0);
 
                 $sTotal = $streamStudents->count();
                 $sMale = $streamStudents->filter(fn ($s) => strtolower($s->gender ?? '') === 'male')->count();
@@ -161,6 +198,7 @@ class LeadershipDashboardReportService
 
         return [
             'total_students' => $totalStudents,
+            'holding_students' => $holdingCount,
             'male_students' => $maleStudents,
             'female_students' => $femaleStudents,
             'other_students' => $otherStudents,
@@ -516,57 +554,69 @@ class LeadershipDashboardReportService
 
     protected function drilldownStudents(School $school, array $params): array
     {
-        $query = Student::where('school_id', $school->id)
+        $classMapping = app(StudentClassMappingService::class);
+
+        $students = Student::where('school_id', $school->id)
             ->where('status', 'active')
-            ->with(['currentEnrollment.class']);
+            ->with(['currentEnrollment.class'])
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->get()
+            ->reject(fn (Student $s) => $this->isHoldingStudent($s));
 
-        if (!empty($params['grade'])) {
-            $grade = $params['grade'];
-            $query->where(function ($q) use ($grade) {
-                $q->where('grade', $grade)
-                  ->orWhereHas('enrollments', fn ($eq) => $eq->where('grade', $grade));
-            });
-        }
+        $targetGrade = ! empty($params['grade'])
+            ? ($classMapping->canonicalDisplayGrade($params['grade']) ?? trim((string) $params['grade']))
+            : null;
+        $targetStream = ! empty($params['stream'])
+            ? ($classMapping->canonicalStreamName($params['stream']) ?? trim((string) $params['stream']))
+            : null;
 
-        if (!empty($params['stream'])) {
-            $stream = $params['stream'];
-            $query->where(function ($q) use ($stream) {
-                $q->where('class_name', $stream)
-                  ->orWhereHas('enrollments', function ($eq) use ($stream) {
-                      $eq->where('class_name', $stream)
-                         ->orWhereHas('class', fn ($cq) => $cq->where('name', $stream));
-                  });
-            });
-        }
+        $filtered = $students->filter(function (Student $s) use ($classMapping, $targetGrade, $targetStream, $params) {
+            $placement = $this->resolveCanonicalPlacement($s, $classMapping);
 
-        if (!empty($params['gender'])) {
-            $query->where('gender', $params['gender']);
-        }
+            if ($targetGrade !== null && strcasecmp($placement['grade'], $targetGrade) !== 0) {
+                return false;
+            }
+            if ($targetStream !== null && strcasecmp($placement['stream'], $targetStream) !== 0) {
+                return false;
+            }
+            if (! empty($params['gender']) && strcasecmp((string) ($s->gender ?? ''), (string) $params['gender']) !== 0) {
+                return false;
+            }
+            if (! empty($params['is_boarding'])) {
+                $wantBoarding = filter_var($params['is_boarding'], FILTER_VALIDATE_BOOLEAN);
+                $isBoarding = (bool) ($s->is_boarding || $s->currentEnrollment?->is_boarding);
+                if ($isBoarding !== $wantBoarding) {
+                    return false;
+                }
+            }
 
-        if (!empty($params['is_boarding'])) {
-            $isBoarding = filter_var($params['is_boarding'], FILTER_VALIDATE_BOOLEAN);
-            $query->where('is_boarding', $isBoarding);
-        }
+            return true;
+        })->values();
 
-        $records = $query->take(100)->get()->map(fn ($s) => [
-            'id' => $s->id,
-            'name' => $s->full_name,
-            'admission_number' => $s->admission_number ?? $s->registration_number ?? 'N/A',
-            'grade' => $s->grade ?: ($s->currentEnrollment?->grade ?? 'N/A'),
-            'stream' => $s->class_name ?: ($s->currentEnrollment?->class_name ?? 'N/A'),
-            'gender' => ucfirst(strtolower($s->gender ?? 'Unspecified')),
-            'is_boarding' => (bool) ($s->is_boarding || $s->currentEnrollment?->is_boarding),
-            'status' => ucfirst($s->status ?? 'Active'),
-            'view_url' => route('admin.students.show', $s->id),
-        ]);
+        $records = $filtered->take(200)->map(function (Student $s) use ($classMapping) {
+            $placement = $this->resolveCanonicalPlacement($s, $classMapping);
+
+            return [
+                'id' => $s->id,
+                'name' => $s->full_name,
+                'admission_number' => $s->admission_number ?? $s->registration_number ?? 'N/A',
+                'grade' => $placement['grade'],
+                'stream' => $placement['stream'],
+                'gender' => ucfirst(strtolower($s->gender ?? 'Unspecified')),
+                'is_boarding' => (bool) ($s->is_boarding || $s->currentEnrollment?->is_boarding),
+                'status' => ucfirst($s->status ?? 'Active'),
+                'view_url' => route('admin.students.show', $s->id),
+            ];
+        });
 
         return [
             'success' => true,
-            'count' => $records->count(),
+            'count' => $filtered->count(),
             'records' => $records,
             'source_url' => route('admin.students.index', array_filter([
-                'grade' => $params['grade'] ?? null,
-                'stream' => $params['stream'] ?? null,
+                'grade' => $targetGrade,
+                'class_name' => $targetStream,
                 'gender' => $params['gender'] ?? null,
             ])),
         ];
