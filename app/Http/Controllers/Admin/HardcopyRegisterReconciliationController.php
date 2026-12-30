@@ -802,6 +802,7 @@ class HardcopyRegisterReconciliationController extends Controller
                 'student_id' => $student->id,
                 'academic_year' => $year,
                 'term' => 'Term 1',
+                'enrollment_date' => now()->toDateString(),
                 'grade' => $grade,
                 'class_name' => $fullClassName,
                 'class_id' => $classId,
