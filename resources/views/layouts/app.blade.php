@@ -444,6 +444,10 @@
                                     <x-nav-icon name="file" class="text-sky-400" />
                                     <span>Invoices & Payments</span>
                                 </a>
+                                <a href="{{ route('admin.finance.health-check') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.finance.health-check*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
+                                    <x-nav-icon name="check" class="text-emerald-400" />
+                                    <span>Finance Health Check</span>
+                                </a>
                                 <a href="{{ route('admin.credit-notes.index') }}" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-800/80 transition {{ request()->routeIs('admin.credit-notes.*') ? 'bg-slate-800/80 text-slate-50' : 'text-slate-300' }}">
                                     <x-nav-icon name="receipt" class="text-red-400" />
                                     <span>Credit Notes</span>

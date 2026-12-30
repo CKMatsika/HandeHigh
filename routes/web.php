@@ -158,6 +158,8 @@ Route::middleware(['auth'])->group(function () {
         ->name('admin.')
         ->group(function () {
             Route::get('quick-search', [\App\Http\Controllers\Admin\QuickSearchController::class, 'search'])->name('quick-search');
+            Route::get('finance/health-check', [\App\Http\Controllers\Admin\FinanceHealthController::class, 'index'])->name('finance.health-check');
+            Route::post('finance/health-check/recalculate-balances', [\App\Http\Controllers\Admin\FinanceHealthController::class, 'recalculateInvoiceBalances'])->name('finance.health-check.recalculate');
             // School Profile, Identity & Branding Management
             Route::get('funding', [\App\Http\Controllers\Admin\SponsorFundingController::class,'index'])->name('funding.index');
             Route::post('funding/sponsors', [\App\Http\Controllers\Admin\SponsorFundingController::class,'sponsor'])->name('funding.sponsors');
