@@ -404,6 +404,10 @@
                     <input type="checkbox" name="is_boarding" value="1" class="rounded border-slate-600 bg-slate-900 text-indigo-500">
                     <span>Boarding Student</span>
                 </label>
+                <label class="flex items-start gap-2 text-[11px] text-amber-300 pt-1">
+                    <input type="checkbox" name="force_create" value="1" class="mt-0.5 rounded border-slate-600 bg-slate-900 text-amber-500">
+                    <span>Confirm create anyway (only tick if this is genuinely a different student with a similar name)</span>
+                </label>
                 <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
                     <button type="button" onclick="closeQuickAddModal()" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300">Cancel</button>
                     <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-500">Add &amp; Tick Reconciled ✓</button>
@@ -467,8 +471,16 @@
                 if (data.ok && activeEditRow) {
                     var nameEl = activeEditRow.querySelector('.row-student-name');
                     if (nameEl) nameEl.textContent = last + ', ' + first;
+                    var editBtn = activeEditRow.querySelector('button[data-first]');
+                    if (editBtn) {
+                        editBtn.setAttribute('data-first', first);
+                        editBtn.setAttribute('data-last', last);
+                    }
                     var cb = activeEditRow.querySelector('.reconcile-tick-cb');
                     if (cb && !cb.checked) { cb.checked = true; updateRowVisual(activeEditRow, true); recountKpis(); }
+                    if (data.duplicate_warning) {
+                        alert(data.duplicate_warning);
+                    }
                 }
                 closeEditNameModal();
             });

@@ -285,12 +285,29 @@ class HardcopyRegisterReconciliationController extends Controller
             ]);
         });
 
+        // Check if another student in the school already has a matching/sound-alike name
+        $newFullName = trim($student->first_name . ' ' . $student->last_name);
+        $matcher = app(ShonaNameMatcherService::class);
+        $others = DB::table('students')
+            ->where('school_id', $schoolId)
+            ->where('status', '!=', 'archived')
+            ->where('id', '!=', $student->id)
+            ->select(['id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number', 'grade', 'class_name'])
+            ->get();
+        $dupMatches = $matcher->rankStudents($newFullName, $others, 3, 92);
+        $duplicateWarning = null;
+        if (! empty($dupMatches)) {
+            $labels = array_map(fn ($m) => trim($m['student']->first_name . ' ' . $m['student']->last_name) . ' (ID ' . $m['student']->id . ' · ' . ($m['student']->grade ?: '—') . ' ' . ($m['student']->class_name ?: '') . ')', $dupMatches);
+            $duplicateWarning = 'Saved! Note: Another student with a matching/similar name already exists: ' . implode(', ', $labels) . '. Leave any duplicate unticked and move it to Holding to clean up.';
+        }
+
         return response()->json([
             'ok' => true,
-            'full_name' => trim($student->first_name . ' ' . $student->last_name),
+            'full_name' => $newFullName,
             'grade' => $grade,
             'stream' => $stream,
             'class_name' => $fullClassName,
+            'duplicate_warning' => $duplicateWarning,
         ]);
     }
 
@@ -444,7 +461,7 @@ class HardcopyRegisterReconciliationController extends Controller
         return back()->with('status', "Moved {$student->first_name} {$student->last_name} into {$fullClassName} and ticked Reconciled ✓.");
     }
 
-    public function quickAdd(Request $request, StudentClassMappingService $classMapping)
+    public function quickAdd(Request $request, StudentClassMappingService $classMapping, ShonaNameMatcherService $matcher)
     {
         $user = Auth::user();
         $school = $this->resolveSchool($user);
@@ -460,9 +477,36 @@ class HardcopyRegisterReconciliationController extends Controller
             'last_name' => ['required', 'string', 'max:100'],
             'gender' => ['nullable', 'in:male,female'],
             'is_boarding' => ['nullable', 'boolean'],
+            'force_create' => ['nullable', 'boolean'],
         ]);
 
         $schoolId = (int) $school->id;
+
+        // Shona-aware duplicate guard: prevent accidental duplicate creation unless explicitly confirmed
+        if (! $request->boolean('force_create')) {
+            $candidateName = trim($validated['first_name'] . ' ' . $validated['last_name']);
+            $existingStudents = DB::table('students')
+                ->where('school_id', $schoolId)
+                ->where('status', '!=', 'archived')
+                ->select(['id', 'first_name', 'other_names', 'last_name', 'admission_number', 'registration_number', 'grade', 'class_name', 'status'])
+                ->get();
+
+            $possibleDups = $matcher->rankStudents($candidateName, $existingStudents, 3, 86);
+            if (! empty($possibleDups)) {
+                $summary = array_map(
+                    fn ($m) => trim($m['student']->first_name . ' ' . $m['student']->last_name)
+                        . ' [ID ' . $m['student']->id . ' · ' . ($m['student']->grade ?: 'Unplaced') . ' / ' . ($m['student']->class_name ?: '—') . ', ' . $m['score'] . '% match]',
+                    $possibleDups
+                );
+
+                return back()
+                    ->withErrors([
+                        'quick_add' => 'Possible duplicate student already exists: ' . implode('; ', $summary)
+                            . '. Use the Shona Phonetic Search bar above to pull and edit them instead, OR tick "Confirm create anyway" in Quick-Add if this is genuinely a different student.',
+                    ])
+                    ->withInput();
+            }
+        }
         $year = $validated['academic_year'];
         $grade = $classMapping->canonicalDisplayGrade($validated['grade']) ?? trim($validated['grade']);
         $stream = $classMapping->canonicalStreamName($validated['stream']) ?? trim($validated['stream']);
