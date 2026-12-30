@@ -114,7 +114,9 @@ class SchoolDocumentBrandingService
             'display_name' => $school->display_name ?: $school->name,
             'motto' => $school->motto,
             'logo_url' => $this->getLogoUrl($school),
-            'logo_base64' => $this->getLogoBase64($school),
+            'logo_path' => $school->logo,
+            // Omit raw logo_base64 from per-row JSON snapshots to keep invoices/receipts tables lean;
+            // getBrandingPayload() resolves the live school logo automatically when rendering prints/PDFs.
             'address' => $school->address,
             'postal_address' => $school->postal_address,
             'city' => $school->city,
