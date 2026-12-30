@@ -73,6 +73,14 @@ Route::middleware(['auth'])->group(function () {
 
     Route::middleware(['tenant'])->prefix('admin/student-reconciliation')->name('admin.student-reconciliation.')->group(function () {
         Route::get('/', [StudentReconciliationController::class, 'index'])->name('index')->middleware('permission:student-reconciliation.view');
+        Route::get('/hardcopy', [\App\Http\Controllers\Admin\HardcopyRegisterReconciliationController::class, 'index'])->name('hardcopy')->middleware('permission:student-reconciliation.view');
+        Route::post('/hardcopy/{student}/toggle', [\App\Http\Controllers\Admin\HardcopyRegisterReconciliationController::class, 'toggleTick'])->name('hardcopy.toggle')->middleware('permission:student-reconciliation.view');
+        Route::post('/hardcopy/{student}/update-row', [\App\Http\Controllers\Admin\HardcopyRegisterReconciliationController::class, 'updateRow'])->name('hardcopy.update-row')->middleware('permission:student-reconciliation.view');
+        Route::get('/hardcopy/search-missing', [\App\Http\Controllers\Admin\HardcopyRegisterReconciliationController::class, 'searchMissing'])->name('hardcopy.search-missing')->middleware('permission:student-reconciliation.view');
+        Route::post('/hardcopy/{student}/pull', [\App\Http\Controllers\Admin\HardcopyRegisterReconciliationController::class, 'pullStudent'])->name('hardcopy.pull')->middleware('permission:student-reconciliation.view');
+        Route::post('/hardcopy/quick-add', [\App\Http\Controllers\Admin\HardcopyRegisterReconciliationController::class, 'quickAdd'])->name('hardcopy.quick-add')->middleware('permission:student-reconciliation.view');
+        Route::post('/hardcopy/move-to-holding', [\App\Http\Controllers\Admin\HardcopyRegisterReconciliationController::class, 'moveUntickedToHolding'])->name('hardcopy.move-to-holding')->middleware('permission:student-reconciliation.view');
+        Route::post('/hardcopy/holding/{student}/resolve', [\App\Http\Controllers\Admin\HardcopyRegisterReconciliationController::class, 'resolveHolding'])->name('hardcopy.holding.resolve')->middleware('permission:student-reconciliation.view');
         Route::get('/create', [StudentReconciliationController::class, 'create'])->name('create')->middleware('permission:student-reconciliation.upload');
         Route::post('/', [StudentReconciliationController::class, 'store'])->name('store')->middleware('permission:student-reconciliation.upload');
         Route::get('/{batch}', [StudentReconciliationController::class, 'show'])->name('show')->middleware('permission:student-reconciliation.view');
