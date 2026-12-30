@@ -80,13 +80,13 @@ class PaymentController extends Controller
             ->orderBy('code')
             ->get();
 
-        $invoice->loadMissing(['student', 'guardian', 'items.feeStructure', 'allocations']);
+        $invoice->loadMissing(['student', 'guardian', 'items.feeStructure', 'items.allocations', 'allocations']);
 
         // Build item allocation data sorted by FIFO priority
         $items = $invoice->items->map(function (InvoiceItem $item) {
-            $paid = (float) $item->allocations()->sum('amount');
+            $paid = (float) $item->allocations->sum('amount');
             $lineTotal = (float) $item->line_total;
-            $balance = (float) $item->balance;
+            $balance = max(0.0, $lineTotal - $paid);
             $voteCode = $item->effective_vote_code;
             $priority = (int) ($item->feeStructure?->allocation_priority
                 ?? HandeFeeVotesService::getStandardVotes()[$voteCode]['priority']
@@ -251,6 +251,7 @@ class PaymentController extends Controller
         $selectedStudentId = $request->input('student_id');
         $students = Student::where('school_id', $school->id)
             ->where('status', 'active')
+            ->select(['id', 'school_id', 'first_name', 'last_name', 'admission_number', 'grade', 'class_name', 'is_boarding', 'status'])
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->get();

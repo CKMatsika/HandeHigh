@@ -60,6 +60,7 @@ class InvoiceController extends Controller
 
         $students = Student::where('school_id', $school->id)
             ->where('status', 'active')
+            ->select(['id', 'school_id', 'first_name', 'last_name', 'admission_number', 'grade', 'class_name', 'is_boarding', 'status'])
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->get();
@@ -508,65 +509,77 @@ class InvoiceController extends Controller
             ? (float) $request->input('max_amount')
             : null;
 
-        $query = Invoice::where('school_id', $school->id);
+        $query = Invoice::where('invoices.school_id', $school->id);
 
         if ($search !== '') {
             $searchTerms = preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
             foreach ($searchTerms as $searchTerm) {
                 $like = '%' . $searchTerm . '%';
-                $query->where(function ($match) use ($searchTerm, $like, $school) {
-                    $match->where('number', 'like', $like)
-                        ->orWhereHas('student', function ($studentQuery) use ($like, $searchTerm, $school) {
-                            $studentQuery->where('school_id', $school->id)
-                                ->where(function ($nameQuery) use ($like, $searchTerm) {
-                                    $nameQuery->where('first_name', 'like', $like)
-                                        ->orWhere('other_names', 'like', $like)
-                                        ->orWhere('last_name', 'like', $like)
-                                        ->orWhere('admission_number', 'like', $like)
-                                        ->orWhere('registration_number', 'like', $like);
 
-                                    if (ctype_digit($searchTerm)) {
-                                        $nameQuery->orWhere('id', (int) $searchTerm);
-                                    }
-                                });
-                        })
-                        ->orWhereHas('guardian', function ($guardianQuery) use ($like, $school) {
-                            $guardianQuery->where('school_id', $school->id)
-                                ->where(function ($nameQuery) use ($like) {
-                                    $nameQuery->where('first_name', 'like', $like)
-                                        ->orWhere('last_name', 'like', $like)
-                                        ->orWhere('email', 'like', $like)
-                                        ->orWhere('phone', 'like', $like);
-                                });
-                        });
+                $matchingStudentIds = Student::where('school_id', $school->id)
+                    ->where(function ($nameQuery) use ($like, $searchTerm) {
+                        $nameQuery->where('first_name', 'like', $like)
+                            ->orWhere('other_names', 'like', $like)
+                            ->orWhere('last_name', 'like', $like)
+                            ->orWhere('admission_number', 'like', $like)
+                            ->orWhere('registration_number', 'like', $like);
+
+                        if (ctype_digit($searchTerm)) {
+                            $nameQuery->orWhere('id', (int) $searchTerm);
+                        }
+                    })
+                    ->pluck('id')
+                    ->all();
+
+                $matchingGuardianIds = DB::table('guardians')
+                    ->where('school_id', $school->id)
+                    ->where(function ($nameQuery) use ($like) {
+                        $nameQuery->where('first_name', 'like', $like)
+                            ->orWhere('last_name', 'like', $like)
+                            ->orWhere('email', 'like', $like)
+                            ->orWhere('phone', 'like', $like);
+                    })
+                    ->pluck('id')
+                    ->all();
+
+                $query->where(function ($match) use ($searchTerm, $like, $matchingStudentIds, $matchingGuardianIds) {
+                    $match->where('invoices.number', 'like', $like);
+
+                    if (! empty($matchingStudentIds)) {
+                        $match->orWhereIn('invoices.student_id', $matchingStudentIds);
+                    }
+
+                    if (! empty($matchingGuardianIds)) {
+                        $match->orWhereIn('invoices.guardian_id', $matchingGuardianIds);
+                    }
 
                     if (ctype_digit($searchTerm)) {
-                        $match->orWhere('id', (int) $searchTerm)
-                            ->orWhere('student_id', (int) $searchTerm);
+                        $match->orWhere('invoices.id', (int) $searchTerm)
+                            ->orWhere('invoices.student_id', (int) $searchTerm);
                     }
                 });
             }
         }
 
         if (in_array($status, $statusOptions, true)) {
-            $query->where('status', $status);
+            $query->where('invoices.status', $status);
         }
 
         if ($academicYear !== '') {
-            $query->where('academic_year', $academicYear);
+            $query->where('invoices.academic_year', $academicYear);
         }
 
         if ($term !== '') {
-            $query->where('term', $term);
+            $query->where('invoices.term', $term);
         }
 
         if ($minAmount !== null) {
-            $query->where('total_amount', '>=', $minAmount);
+            $query->where('invoices.total_amount', '>=', $minAmount);
         }
 
         if ($maxAmount !== null) {
-            $query->where('total_amount', '<=', $maxAmount);
+            $query->where('invoices.total_amount', '<=', $maxAmount);
         }
 
         return $query;
@@ -674,27 +687,75 @@ class InvoiceController extends Controller
 
         $filteredBase = $this->buildFilteredInvoiceQuery($request, $school);
 
-        $deletableMatchingCount = (clone $filteredBase)
-            ->whereDoesntHave('allocations', fn ($aq) => $aq->where('amount', '>', 0))
-            ->count();
+        $isUnfiltered = $search === ''
+            && ! in_array($status, $statusOptions, true)
+            && $academicYear === ''
+            && $term === ''
+            && $minAmount === null
+            && $maxAmount === null;
 
-        $query = $filteredBase->with([
+        $countDeletable = function () use ($filteredBase) {
+            return (clone $filteredBase)
+                ->leftJoin('payment_allocations as pa_del', function ($join) {
+                    $join->on('pa_del.invoice_id', '=', 'invoices.id')
+                        ->where('pa_del.amount', '>', 0);
+                })
+                ->whereNull('pa_del.id')
+                ->count('invoices.id');
+        };
+
+        $deletableMatchingCount = $isUnfiltered
+            ? \Illuminate\Support\Facades\Cache::remember("invoices_deletable_count_{$school->id}", 30, $countDeletable)
+            : $countDeletable();
+
+        // Select only list columns (explicitly excluding heavy school_snapshot JSON/base64 logo)
+        // and paginate BEFORE aggregating payment_allocations so MySQL only touches the current page rows.
+        $query = $filteredBase
+            ->select([
+                'invoices.id',
+                'invoices.school_id',
+                'invoices.student_id',
+                'invoices.guardian_id',
+                'invoices.enrollment_id',
+                'invoices.number',
+                'invoices.academic_year',
+                'invoices.term',
+                'invoices.total_amount',
+                'invoices.balance',
+                'invoices.issued_at',
+                'invoices.due_date',
+                'invoices.status',
+                'invoices.created_at',
+            ])
+            ->with([
                 'student:id,school_id,first_name,last_name,grade,class_name,admission_number',
                 'guardian:id,school_id,first_name,last_name,email',
                 'enrollment:id,school_id,student_id,grade,class_name',
-            ])
-            ->withSum('allocations as allocated_paid_sum', 'amount');
+            ]);
 
         match ($sort) {
-            'amount_desc' => $query->orderByDesc('total_amount')->orderByDesc('id'),
-            'amount_asc' => $query->orderBy('total_amount')->orderByDesc('id'),
-            'balance_desc' => $query->orderByDesc('balance')->orderByDesc('id'),
-            default => $query->orderByDesc('issued_at')->orderByDesc('created_at'),
+            'amount_desc' => $query->orderByDesc('invoices.total_amount')->orderByDesc('invoices.id'),
+            'amount_asc' => $query->orderBy('invoices.total_amount')->orderByDesc('invoices.id'),
+            'balance_desc' => $query->orderByDesc('invoices.balance')->orderByDesc('invoices.id'),
+            default => $query->orderByDesc('invoices.issued_at')->orderByDesc('invoices.created_at'),
         };
 
         $invoices = $query
             ->paginate($perPage)
             ->appends($request->only(['search', 'status', 'academic_year', 'term', 'min_amount', 'max_amount', 'sort', 'per_page']));
+
+        $pageInvoiceIds = $invoices->getCollection()->pluck('id')->all();
+        $allocatedSums = empty($pageInvoiceIds)
+            ? collect()
+            : DB::table('payment_allocations')
+                ->whereIn('invoice_id', $pageInvoiceIds)
+                ->groupBy('invoice_id')
+                ->selectRaw('invoice_id, SUM(amount) as total_paid')
+                ->pluck('total_paid', 'invoice_id');
+
+        $invoices->getCollection()->each(function (Invoice $inv) use ($allocatedSums) {
+            $inv->setAttribute('allocated_paid_sum', (float) ($allocatedSums[$inv->id] ?? 0));
+        });
 
         $filterOptions = \Illuminate\Support\Facades\Cache::remember(
             "invoices_filter_options_{$school->id}",
