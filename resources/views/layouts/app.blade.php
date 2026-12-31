@@ -1676,6 +1676,7 @@
                         </div>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" id="erpAiGuideVoiceBtn" class="rounded-md px-2 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-slate-800 hover:text-indigo-200" title="Listen to this guide aloud">🔊 Listen</button>
                         <button type="button" id="erpAiGuideRefreshBtn" class="rounded-md p-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100" title="Refresh page tour">↻</button>
                         <button type="button" id="erpAiGuideMinBtn" class="rounded-md p-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100" title="Minimize / Expand">—</button>
                         <button type="button" id="erpAiGuideCloseBtn" class="rounded-md p-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100" title="Close guide">✕</button>
@@ -1691,9 +1692,41 @@
 
                     <div id="erpAiGuideContent" class="hidden space-y-3.5">
                         <!-- Custom Q&A Answer Box -->
-                        <div id="erpAiGuideAnswerWrap" class="hidden rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 space-y-1">
-                            <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Answer to Your Question</div>
+                        <div id="erpAiGuideAnswerWrap" class="hidden rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Answer to Your Question</div>
+                                <button type="button" id="erpAiGuideSpeakAnswerBtn" class="rounded-md border border-emerald-500/40 bg-emerald-900/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-800/60 transition" title="Play or stop voice reading">🔊 Play Voice</button>
+                            </div>
                             <p id="erpAiGuideAnswerText" class="text-slate-100 leading-relaxed whitespace-pre-line"></p>
+                        </div>
+
+                        <!-- Live Read-Only Report Card (when user asks for a listing/report) -->
+                        <div id="erpAiGuideReportWrap" class="hidden rounded-xl border border-indigo-500/40 bg-indigo-950/30 p-3 space-y-2.5">
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Read-Only Live Report Ready</div>
+                                    <div id="erpAiGuideReportTitle" class="text-xs font-bold text-slate-100 mt-0.5"></div>
+                                    <div id="erpAiGuideReportSubtitle" class="text-[11px] text-slate-400"></div>
+                                </div>
+                            </div>
+                            <div id="erpAiGuideReportMetrics" class="grid grid-cols-2 gap-1.5"></div>
+                            <div id="erpAiGuideReportPreview" class="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-[10px] text-slate-200"></div>
+                            <div class="flex flex-wrap gap-2">
+                                <a id="erpAiGuideReportViewBtn" href="#" target="_blank" rel="noopener"
+                                   class="flex-1 text-center rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-500 transition">
+                                    🖨 Open / Print / Share ↗
+                                </a>
+                                <a id="erpAiGuideReportCsvBtn" href="#"
+                                   class="rounded-lg border border-emerald-500/50 bg-emerald-600/20 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-600/35 transition">
+                                    ⬇ CSV
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Cross-Page Authorized Navigation Links -->
+                        <div id="erpAiGuideLinksWrap" class="hidden space-y-1.5">
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Quick Open Authorized Page</div>
+                            <div id="erpAiGuideLinks" class="space-y-1.5"></div>
                         </div>
 
                         <!-- Page Overview -->
@@ -1726,7 +1759,7 @@
                 <div id="erpAiGuideFooter" class="border-t border-slate-800 bg-slate-950/70 p-3 space-y-2">
                     <form id="erpAiGuideAskForm" class="flex items-center gap-2">
                         <input type="text" id="erpAiGuideQuestionInput" autocomplete="off"
-                               placeholder="Ask me anything about this page…"
+                               placeholder="Ask about any page or request a student report…"
                                class="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500" style="min-height: 2.2rem;">
                         <button type="submit" id="erpAiGuideAskSubmit"
                                 class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 transition shrink-0" style="min-height: 2.2rem;">
@@ -1747,6 +1780,49 @@
                     var CSRF = @json(csrf_token());
                     var loadedForPath = null;
                     var isMinimized = false;
+                    var lastGuideData = null;
+                    var speechSupported = ('speechSynthesis' in window) && ('SpeechSynthesisUtterance' in window);
+                    var isSpeaking = false;
+
+                    function stopGuideVoice() {
+                        if (speechSupported) {
+                            try { window.speechSynthesis.cancel(); } catch (e) {}
+                        }
+                        isSpeaking = false;
+                        var hBtn = document.getElementById('erpAiGuideVoiceBtn');
+                        var aBtn = document.getElementById('erpAiGuideSpeakAnswerBtn');
+                        if (hBtn) hBtn.textContent = '🔊 Listen';
+                        if (aBtn) aBtn.textContent = '🔊 Play Voice';
+                    }
+
+                    function speakGuideText(text, source) {
+                        if (!speechSupported) {
+                            alert('Voice playback is not supported in this browser.');
+                            return;
+                        }
+                        if (isSpeaking) {
+                            stopGuideVoice();
+                            return;
+                        }
+                        var clean = String(text || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').replace(/\s+/g, ' ').trim();
+                        if (!clean) return;
+                        try {
+                            window.speechSynthesis.cancel();
+                            var utter = new SpeechSynthesisUtterance(clean);
+                            utter.rate = 0.98;
+                            utter.pitch = 1.0;
+                            utter.onend = stopGuideVoice;
+                            utter.onerror = stopGuideVoice;
+                            isSpeaking = true;
+                            var hBtn = document.getElementById('erpAiGuideVoiceBtn');
+                            var aBtn = document.getElementById('erpAiGuideSpeakAnswerBtn');
+                            if (source === 'answer' && aBtn) aBtn.textContent = '⏹ Stop';
+                            else if (hBtn) hBtn.textContent = '⏹ Stop';
+                            window.speechSynthesis.speak(utter);
+                        } catch (e) {
+                            stopGuideVoice();
+                        }
+                    }
 
                     function escGuide(s) {
                         return String(s || '').replace(/[&<>"']/g, function(c) {
@@ -1784,6 +1860,12 @@
                         var closeBtn = document.getElementById('erpAiGuideCloseBtn');
                         var minBtn = document.getElementById('erpAiGuideMinBtn');
                         var refreshBtn = document.getElementById('erpAiGuideRefreshBtn');
+                        var voiceBtn = document.getElementById('erpAiGuideVoiceBtn');
+                        var speakAnswerBtn = document.getElementById('erpAiGuideSpeakAnswerBtn');
+                        if (!speechSupported) {
+                            if (voiceBtn) voiceBtn.classList.add('hidden');
+                            if (speakAnswerBtn) speakAnswerBtn.classList.add('hidden');
+                        }
                         var loadingEl = document.getElementById('erpAiGuideLoading');
                         var contentEl = document.getElementById('erpAiGuideContent');
                         var askForm = document.getElementById('erpAiGuideAskForm');
@@ -1816,6 +1898,8 @@
                         }
 
                         function renderGuide(data) {
+                            stopGuideVoice();
+                            lastGuideData = data;
                             loadingEl.classList.add('hidden');
                             contentEl.classList.remove('hidden');
 
@@ -1830,6 +1914,65 @@
                                 ansWrap.classList.remove('hidden');
                             } else {
                                 ansWrap.classList.add('hidden');
+                            }
+
+                            // Live Read-Only Report Card
+                            var repWrap = document.getElementById('erpAiGuideReportWrap');
+                            if (data.live_report && data.live_report.authorized) {
+                                var rep = data.live_report;
+                                document.getElementById('erpAiGuideReportTitle').textContent = rep.title || 'Live Report';
+                                document.getElementById('erpAiGuideReportSubtitle').textContent = rep.subtitle || '';
+                                document.getElementById('erpAiGuideReportViewBtn').href = rep.view_url || '#';
+                                document.getElementById('erpAiGuideReportCsvBtn').href = rep.csv_url || '#';
+
+                                var mBox = document.getElementById('erpAiGuideReportMetrics');
+                                mBox.innerHTML = (rep.metrics || []).map(function(m) {
+                                    return '<div class="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">'
+                                        + '<div class="text-[9px] uppercase tracking-wider text-slate-400">' + escGuide(m.label) + '</div>'
+                                        + '<div class="text-xs font-bold text-slate-100">' + escGuide(m.value) + '</div>'
+                                        + '</div>';
+                                }).join('');
+
+                                var pBox = document.getElementById('erpAiGuideReportPreview');
+                                var pRows = rep.preview_rows || [];
+                                if (pRows.length) {
+                                    var pCols = (rep.columns || []).slice(0, 4);
+                                    var html = '<table class="w-full text-left"><thead><tr class="text-slate-400 border-b border-slate-800">';
+                                    pCols.forEach(function(c) { html += '<th class="py-1 pr-2 font-semibold">' + escGuide(c) + '</th>'; });
+                                    html += '</tr></thead><tbody>';
+                                    pRows.forEach(function(r) {
+                                        html += '<tr class="border-b border-slate-800/50">';
+                                        r.slice(0, 4).forEach(function(val) { html += '<td class="py-1 pr-2 truncate max-w-[110px]">' + escGuide(val) + '</td>'; });
+                                        html += '</tr>';
+                                    });
+                                    html += '</tbody></table>';
+                                    if ((rep.total_rows || 0) > pRows.length) {
+                                        html += '<div class="mt-1 text-[10px] text-indigo-300">+ ' + (rep.total_rows - pRows.length) + ' more row(s) in full printable/CSV report</div>';
+                                    }
+                                    pBox.innerHTML = html;
+                                    pBox.classList.remove('hidden');
+                                } else {
+                                    pBox.classList.add('hidden');
+                                }
+                                repWrap.classList.remove('hidden');
+                            } else {
+                                repWrap.classList.add('hidden');
+                            }
+
+                            // Clickable Cross-Page Authorized Navigation Links
+                            var linksWrap = document.getElementById('erpAiGuideLinksWrap');
+                            var linksEl = document.getElementById('erpAiGuideLinks');
+                            var sLinks = data.suggested_links || [];
+                            if (sLinks.length) {
+                                linksWrap.classList.remove('hidden');
+                                linksEl.innerHTML = sLinks.map(function(lk) {
+                                    return '<div class="flex items-center gap-1.5">'
+                                        + '<a href="' + escGuide(lk.url) + '" class="flex-1 rounded-lg border border-indigo-500/40 bg-indigo-600/15 px-3 py-1.5 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-600/30 transition truncate" title="' + escGuide(lk.description || '') + '">Open ' + escGuide(lk.label) + ' →</a>'
+                                        + '<a href="' + escGuide(lk.url) + '" target="_blank" rel="noopener" class="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-700 transition" title="Open in new tab">↗</a>'
+                                        + '</div>';
+                                }).join('');
+                            } else {
+                                linksWrap.classList.add('hidden');
                             }
 
                             var stepsEl = document.getElementById('erpAiGuideSteps');
@@ -1922,8 +2065,33 @@
                         }
 
                         function closeGuide() {
+                            stopGuideVoice();
                             popup.classList.add('hidden');
                             popup.classList.remove('flex');
+                        }
+
+                        if (voiceBtn) {
+                            voiceBtn.addEventListener('click', function() {
+                                if (!lastGuideData) return;
+                                var parts = [];
+                                if (lastGuideData.answer) {
+                                    parts.push(lastGuideData.answer);
+                                } else {
+                                    if (lastGuideData.summary) parts.push(lastGuideData.summary);
+                                    if (lastGuideData.steps && lastGuideData.steps.length) {
+                                        parts.push('Steps: ' + lastGuideData.steps.join('. '));
+                                    }
+                                    if (lastGuideData.tip) parts.push('Tip: ' + lastGuideData.tip);
+                                }
+                                speakGuideText(parts.join(' '), 'header');
+                            });
+                        }
+                        if (speakAnswerBtn) {
+                            speakAnswerBtn.addEventListener('click', function() {
+                                if (lastGuideData && lastGuideData.answer) {
+                                    speakGuideText(lastGuideData.answer, 'answer');
+                                }
+                            });
                         }
 
                         toggleBtn.addEventListener('click', function() {

@@ -69,6 +69,10 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/assistant/page-guide', [\App\Http\Controllers\PageGuideController::class, 'guide'])
         ->middleware('throttle:30,1')
         ->name('assistant.page-guide');
+    Route::get('/assistant/report/{token}', [\App\Http\Controllers\PageGuideController::class, 'showReport'])
+        ->name('assistant.report.show');
+    Route::get('/assistant/report/{token}/csv', [\App\Http\Controllers\PageGuideController::class, 'downloadReportCsv'])
+        ->name('assistant.report.csv');
     Route::get('/password/first-login', [\App\Http\Controllers\Auth\FirstLoginPasswordController::class, 'show'])->name('password.first-login');
     Route::post('/password/first-login', [\App\Http\Controllers\Auth\FirstLoginPasswordController::class, 'update'])->name('password.first-login.update');
 
