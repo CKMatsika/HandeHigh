@@ -44,7 +44,7 @@ class ProcurementAiQuoteController extends Controller
         $school = $this->resolveSchool();
         $this->assertApprovedRequisition($requisition, $school);
 
-        $requisition->load(['requester', 'department', 'items.item', 'purchaseOrder']);
+        $requisition->load(['requester', 'department', 'items.item', 'meetingMinutes', 'purchaseOrder']);
         $linkedRfq = ProcurementRfq::where('school_id', $school->id)
             ->where('procurement_requisition_id', $requisition->id)
             ->latest()

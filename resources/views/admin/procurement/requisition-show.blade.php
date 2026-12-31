@@ -129,11 +129,137 @@
         <div class="mt-4 space-y-3">
             @forelse($requisition->reviews as $review)
                 <div class="border-l-2 {{ $review->decision === 'approved' ? 'border-emerald-500' : 'border-rose-500' }} pl-3">
-                    <p class="text-sm text-slate-200">{{ ucfirst($review->decision) }} by {{ $review->reviewer->name }}</p>
+                    <p class="text-sm text-slate-200">{{ ucfirst(str_replace('_', ' ', $review->decision)) }} by {{ $review->reviewer->name }}</p>
                     <p class="text-xs text-slate-500">{{ $review->reviewed_at->format('d M Y H:i') }}{{ $review->comments ? ' · ' . $review->comments : '' }}</p>
                 </div>
             @empty
                 <p class="text-sm text-slate-500">No approval decisions recorded.</p>
+            @endforelse
+        </div>
+    </section>
+
+    {{-- Procurement Committee Meeting Minutes (Tracked by Minute Number) --}}
+    <section class="rounded-2xl border border-indigo-500/35 bg-slate-900/80 p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <h2 class="font-semibold text-slate-100">📋 Procurement Committee Meeting Minutes</h2>
+                <p class="text-xs text-slate-400 mt-0.5">Record and attach numbered committee minutes (e.g. <span class="font-mono text-indigo-300">MIN-{{ date('Y') }}-0001</span>) documenting how this procurement decision was deliberated and approved.</p>
+            </div>
+            <button type="button" onclick="document.getElementById('recordMinuteForm').classList.toggle('hidden')"
+                    class="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition">
+                + Record Meeting Minutes
+            </button>
+        </div>
+
+        {{-- Collapsible Minutes Recording Form --}}
+        <form id="recordMinuteForm" method="POST" action="{{ route('admin.procurement.requisitions.minutes.store', $requisition) }}" enctype="multipart/form-data"
+              class="{{ $errors->hasAny(['meeting_date', 'meeting_title', 'deliberations', 'resolution', 'attachment']) ? '' : 'hidden' }} rounded-xl border border-slate-700 bg-slate-950/70 p-4 space-y-3 text-xs">
+            @csrf
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                    <label class="block text-slate-300 mb-1 font-medium">Meeting Date *</label>
+                    <input type="date" name="meeting_date" value="{{ old('meeting_date', now()->toDateString()) }}" required
+                           class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block text-slate-300 mb-1 font-medium">Meeting Title *</label>
+                    <input type="text" name="meeting_title" value="{{ old('meeting_title', 'Procurement Committee Deliberation — ' . $requisition->requisition_number) }}" required maxlength="255"
+                           class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-slate-300 mb-1 font-medium">Chairperson</label>
+                    <input type="text" name="chairperson" value="{{ old('chairperson', 'Deputy Headmaster (Procurement Chair)') }}" maxlength="150"
+                           class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">
+                </div>
+                <div>
+                    <label class="block text-slate-300 mb-1 font-medium">Assigned Officer (RFQ / Quotes Task)</label>
+                    <input type="text" name="assigned_officer" value="{{ old('assigned_officer') }}" maxlength="150" placeholder="Team member tasked with collecting quotes"
+                           class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-slate-300 mb-1 font-medium">Committee Members Present (Attendees)</label>
+                <textarea name="attendees" rows="2" maxlength="2000" placeholder="e.g. Headmaster, Deputy Headmaster (Chair), Bursar, Procurement Officer, Stores Manager"
+                          class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">{{ old('attendees') }}</textarea>
+            </div>
+
+            <div>
+                <label class="block text-slate-300 mb-1 font-medium">Deliberations &amp; Justification *</label>
+                <textarea name="deliberations" rows="4" required maxlength="15000" placeholder="Record what the committee discussed: urgency, budget availability, specifications, vendor selection criteria…"
+                          class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">{{ old('deliberations') }}</textarea>
+            </div>
+
+            <div>
+                <label class="block text-slate-300 mb-1 font-medium">Committee Resolution / Decision *</label>
+                <textarea name="resolution" rows="2" required maxlength="5000" placeholder="e.g. Resolved to obtain at least 3 competitive quotations and reconvene to review the AI Comparison Schedule."
+                          class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">{{ old('resolution') }}</textarea>
+            </div>
+
+            <div>
+                <label class="block text-slate-300 mb-1 font-medium">Optional Signed Minutes Scan / PDF Attachment</label>
+                <input type="file" name="attachment" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx"
+                       class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                <button type="button" onclick="document.getElementById('recordMinuteForm').classList.add('hidden')" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800">Cancel</button>
+                <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-500">Save &amp; Assign Minute Number</button>
+            </div>
+        </form>
+
+        {{-- Attached Minutes List --}}
+        <div class="space-y-3">
+            @forelse($requisition->meetingMinutes as $minute)
+                <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-2 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono font-bold text-emerald-300">{{ $minute->minute_number }}</span>
+                            <strong class="text-slate-100 text-sm">{{ $minute->meeting_title }}</strong>
+                            <span class="text-slate-400">· {{ $minute->meeting_date?->format('d M Y') }}</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <a href="{{ route('admin.procurement.minutes.show', $minute) }}" target="_blank"
+                               class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700">
+                                🖨 Print Official Minutes
+                            </a>
+                            @if($minute->attachment_path)
+                                <a href="{{ route('admin.procurement.minutes.attachment', $minute) }}"
+                                   class="rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-600/35">
+                                    📎 {{ \Illuminate\Support\Str::limit($minute->attachment_name, 22) }}
+                                </a>
+                            @endif
+                            @if((int) $minute->recorded_by === (int) auth()->id() || auth()->user()?->can('procurement.approve'))
+                                <form method="POST" action="{{ route('admin.procurement.minutes.destroy', $minute) }}" class="inline" onsubmit="return confirm('Remove minutes {{ $minute->minute_number }}?')">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="text-[11px] text-rose-400 hover:text-rose-300">Remove</button>
+                                </form>
+                            @endif
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                        @if($minute->chairperson)
+                            <span><strong>Chair:</strong> {{ $minute->chairperson }}</span>
+                        @endif
+                        @if($minute->assigned_officer)
+                            <span><strong>Assigned Officer:</strong> {{ $minute->assigned_officer }}</span>
+                        @endif
+                        <span><strong>Recorded by:</strong> {{ $minute->recorder?->name ?? 'Staff' }}</span>
+                    </div>
+                    @if($minute->attendees)
+                        <div class="text-[11px] text-slate-400"><strong>Attendees:</strong> {{ $minute->attendees }}</div>
+                    @endif
+                    <div class="text-slate-300 whitespace-pre-line leading-relaxed border-t border-slate-800/80 pt-2">{{ $minute->deliberations }}</div>
+                    <div class="rounded-lg border-l-2 border-emerald-500 bg-emerald-950/25 px-3 py-2 text-emerald-200">
+                        <strong>Resolution:</strong> {{ $minute->resolution }}
+                    </div>
+                </div>
+            @empty
+                <p class="text-xs text-slate-500">No committee meeting minutes attached yet. Click <strong>+ Record Meeting Minutes</strong> above to log the committee deliberation with a tracked Minute Number.</p>
             @endforelse
         </div>
     </section>

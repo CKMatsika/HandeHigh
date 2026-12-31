@@ -22,6 +22,12 @@
             <h1 class="mt-2 text-2xl font-bold text-slate-50">AI Supplier Quote Upload &amp; Provisional Comparison Schedule</h1>
             <p class="mt-1 text-xs text-slate-400">
                 Linked to Approved Requisition <strong class="text-indigo-300">{{ $requisition->requisition_number }}</strong> ({{ $requisition->department?->name ?? 'General' }} · {{ $requisition->items->count() }} approved item{{ $requisition->items->count() === 1 ? '' : 's' }}).
+                @if($requisition->meetingMinutes->isNotEmpty())
+                    · Committee Minutes:
+                    @foreach($requisition->meetingMinutes as $mm)
+                        <a href="{{ route('admin.procurement.minutes.show', $mm) }}" target="_blank" class="ml-1 inline-flex rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25">{{ $mm->minute_number }}</a>
+                    @endforeach
+                @endif
             </p>
         </div>
 

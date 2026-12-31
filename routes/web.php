@@ -1175,6 +1175,14 @@ Route::middleware(['auth'])->group(function () {
             ->name('procurement.requisitions.ai-quotes.save')->middleware('permission:procurement.rfq.create|procurement.quotations.create|procurement.comparison.create|procurement.approve');
         Route::post('procurement/requisitions/{requisition}/ai-quotes/sync', [\App\Http\Controllers\Admin\ProcurementAiQuoteController::class, 'syncToRfq'])
             ->name('procurement.requisitions.ai-quotes.sync')->middleware('permission:procurement.rfq.create|procurement.quotations.create|procurement.comparison.create|procurement.approve');
+        Route::post('procurement/requisitions/{requisition}/minutes', [\App\Http\Controllers\Admin\ProcurementMinuteController::class, 'store'])
+            ->name('procurement.requisitions.minutes.store')->middleware('permission:procurement.requisitions.create|procurement.view|procurement.approve|procurement.committee');
+        Route::get('procurement/minutes/{minute}', [\App\Http\Controllers\Admin\ProcurementMinuteController::class, 'show'])
+            ->name('procurement.minutes.show')->middleware('permission:procurement.requisitions.create|procurement.view|procurement.approve|procurement.committee');
+        Route::get('procurement/minutes/{minute}/attachment', [\App\Http\Controllers\Admin\ProcurementMinuteController::class, 'downloadAttachment'])
+            ->name('procurement.minutes.attachment')->middleware('permission:procurement.requisitions.create|procurement.view|procurement.approve|procurement.committee');
+        Route::delete('procurement/minutes/{minute}', [\App\Http\Controllers\Admin\ProcurementMinuteController::class, 'destroy'])
+            ->name('procurement.minutes.destroy')->middleware('permission:procurement.requisitions.create|procurement.view|procurement.approve|procurement.committee');
         Route::get('procurement/requisitions/{requisition}/purchase-order/create', [\App\Http\Controllers\Admin\ProcurementController::class, 'createPurchaseOrder'])
             ->name('procurement.purchase-orders.create')->middleware('permission:procurement.purchase-orders.create');
         Route::post('procurement/requisitions/{requisition}/purchase-order', [\App\Http\Controllers\Admin\ProcurementController::class, 'storePurchaseOrder'])

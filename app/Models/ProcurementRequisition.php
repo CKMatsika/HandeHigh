@@ -55,6 +55,11 @@ class ProcurementRequisition extends Model
         return $this->hasMany(ProcurementRequisitionReview::class);
     }
 
+    public function meetingMinutes(): HasMany
+    {
+        return $this->hasMany(ProcurementMeetingMinute::class)->latest('meeting_date')->latest('id');
+    }
+
     public function purchaseOrder()
     {
         return $this->hasOne(PurchaseOrder::class);

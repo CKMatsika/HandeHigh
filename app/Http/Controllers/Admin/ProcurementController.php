@@ -303,6 +303,7 @@ class ProcurementController extends Controller
             'deliveryWarehouse',
             'items.item.category',
             'reviews.reviewer',
+            'meetingMinutes.recorder',
             'purchaseOrder.vendor',
             'purchaseOrder.items.item',
         ]);
