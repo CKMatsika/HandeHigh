@@ -24,15 +24,95 @@
             </div>
         </div>
 
-        @if(session('enrichment_skipped') && count(session('enrichment_skipped')) > 0)
-            <div class="rounded-xl border border-amber-500/40 bg-amber-950/30 p-4 text-xs text-amber-200 space-y-1.5">
-                <div class="font-semibold">Rows skipped safely during CSV Enrichment (only already-reconciled students are updated):</div>
-                <ul class="list-disc pl-5 space-y-0.5 text-[11px]">
-                    @foreach(session('enrichment_skipped') as $skipMsg)
-                        <li>{{ $skipMsg }}</li>
+        @if(! empty($pendingEnrichmentRows))
+            <section id="enrichmentReviewPanel" class="rounded-2xl border border-amber-500/40 bg-amber-950/20 p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 pb-2.5">
+                    <div>
+                        <h2 class="text-sm font-semibold text-amber-200">
+                            Safely Skipped CSV Rows — Verify &amp; Accept 1-by-1 (<span id="enrichmentRemainingCount">{{ count($pendingEnrichmentRows) }}</span> remaining)
+                        </h2>
+                        <p class="text-[11px] text-amber-200/80 mt-0.5">
+                            Pick the matching already-reconciled student for each skipped row and click <strong>Accept &amp; Apply ✓</strong> to save their DOB, Gender &amp; Guardian details.
+                        </p>
+                    </div>
+                    <button type="button" onclick="dismissEnrichmentRow('all')" class="rounded-lg border border-amber-500/40 px-3 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20 transition">
+                        Clear All
+                    </button>
+                </div>
+
+                <div class="space-y-2.5" id="enrichmentReviewList">
+                    @foreach($pendingEnrichmentRows as $item)
+                        @php
+                            $p = $item['payload'] ?? [];
+                            $suggs = $item['suggestions'] ?? [];
+                            $suggIds = array_column($suggs, 'student_id');
+                            $topSuggId = (! empty($suggs) && ($suggs[0]['score'] ?? 0) >= 50) ? $suggs[0]['student_id'] : null;
+                        @endphp
+                        <div class="enrichment-review-card rounded-xl border border-slate-700/80 bg-slate-900/90 p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                             data-row-id="{{ $item['id'] }}">
+                            <div class="min-w-0 flex-1 space-y-1">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">Row {{ $item['row_num'] }}</span>
+                                    <strong class="text-slate-100">{{ $item['csv_name'] }}</strong>
+                                    @if(! empty($p['other_names']))
+                                        <span class="text-[11px] text-slate-400">({{ $p['other_names'] }})</span>
+                                    @endif
+                                    <span class="text-[11px] text-amber-300/90">· {{ $item['reason'] }}</span>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300">
+                                    @if(! empty($p['gender']))
+                                        <span>Gender: <strong>{{ ucfirst($p['gender']) }}</strong></span>
+                                    @endif
+                                    @if(! empty($p['dob']))
+                                        <span>DOB: <strong>{{ $p['dob'] }}</strong></span>
+                                    @endif
+                                    @if(! empty($p['guardian_name']) || ! empty($p['guardian_phone']))
+                                        <span>Guardian: <strong>{{ $p['guardian_name'] ?: 'Parent' }}</strong> ({{ $p['relationship'] ?: 'Guardian' }}{{ ! empty($p['guardian_phone']) ? ' · ' . $p['guardian_phone'] : '' }})</span>
+                                    @endif
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-2">
+                                <select class="enrichment-student-select max-w-xs rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1.5 text-xs text-slate-100">
+                                    <option value="">Select reconciled student…</option>
+                                    @if(! empty($suggs))
+                                        <optgroup label="Closest Shona-Phonetic Matches">
+                                            @foreach($suggs as $sg)
+                                                <option value="{{ $sg['student_id'] }}" @selected($topSuggId === $sg['student_id'])>
+                                                    {{ $sg['name'] }} ({{ $sg['class_name'] }} · {{ $sg['score'] }}% match)
+                                                </option>
+                                            @endforeach
+                                        </optgroup>
+                                    @endif
+                                    @if(! empty($reconciledFormOptions))
+                                        <optgroup label="All Reconciled Students in {{ $selectedGrade }}">
+                                            @foreach($reconciledFormOptions as $opt)
+                                                @if(! in_array($opt['id'], $suggIds, true))
+                                                    <option value="{{ $opt['id'] }}">{{ $opt['label'] }}</option>
+                                                @endif
+                                            @endforeach
+                                        </optgroup>
+                                    @endif
+                                </select>
+
+                                <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer" title="Replace the student's First/Last name in Student Management with the CSV spelling">
+                                    <input type="checkbox" class="enrichment-update-name rounded border-slate-600 bg-slate-900 text-emerald-500">
+                                    <span>Fix spelling</span>
+                                </label>
+
+                                <button type="button" onclick="acceptEnrichmentRow(this)"
+                                        class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition">
+                                    Accept &amp; Apply ✓
+                                </button>
+                                <button type="button" onclick="dismissEnrichmentRow('{{ $item['id'] }}', this)"
+                                        class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700 transition">
+                                    Dismiss
+                                </button>
+                            </div>
+                        </div>
                     @endforeach
-                </ul>
-            </div>
+                </div>
+            </section>
         @endif
 
         {{-- Form & Stream Selector Bar --}}
@@ -480,6 +560,85 @@
         var HC_STREAMS = @json($streamOptions);
         var HC_ALL_STREAMS = @json($allStreamsMap);
         var HC_SEARCH_URL = @json(route('admin.student-reconciliation.hardcopy.search-missing'));
+        var HC_ENRICH_ACCEPT_URL = @json(route('admin.student-reconciliation.hardcopy.enrichment-accept'));
+        var HC_ENRICH_DISMISS_URL = @json(route('admin.student-reconciliation.hardcopy.enrichment-dismiss'));
+
+        function updateEnrichmentCounter(remaining) {
+            var c = document.getElementById('enrichmentRemainingCount');
+            if (c) c.textContent = String(remaining);
+            if (remaining <= 0) {
+                var panel = document.getElementById('enrichmentReviewPanel');
+                if (panel) {
+                    setTimeout(function() { panel.remove(); }, 1800);
+                }
+            }
+        }
+
+        function acceptEnrichmentRow(btn) {
+            var card = btn.closest('.enrichment-review-card');
+            if (!card) return;
+            var rowId = card.getAttribute('data-row-id');
+            var select = card.querySelector('.enrichment-student-select');
+            var fixNameCb = card.querySelector('.enrichment-update-name');
+            var studentId = select ? select.value : '';
+            if (!studentId) {
+                alert('Please select the matching reconciled student first.');
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'Applying…';
+
+            fetch(HC_ENRICH_ACCEPT_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': HC_CSRF, 'Accept': 'application/json' },
+                body: JSON.stringify({
+                    academic_year: HC_YEAR,
+                    row_id: rowId,
+                    student_id: Number(studentId),
+                    update_name_spelling: fixNameCb ? fixNameCb.checked : false
+                })
+            })
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                if (!data.ok) {
+                    btn.disabled = false;
+                    btn.textContent = 'Accept & Apply ✓';
+                    alert(data.message || 'Could not apply this row.');
+                    return;
+                }
+                card.className = 'rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 text-xs text-emerald-300 font-medium';
+                card.innerHTML = '✓ ' + escHtml(data.message || 'Applied successfully.');
+                updateEnrichmentCounter(data.remaining);
+            })
+            .catch(function() {
+                btn.disabled = false;
+                btn.textContent = 'Accept & Apply ✓';
+                alert('Network error while applying row. Please try again.');
+            });
+        }
+
+        function dismissEnrichmentRow(rowId, btn) {
+            if (rowId === 'all' && !confirm('Clear all remaining skipped CSV rows from the review queue?')) {
+                return;
+            }
+            fetch(HC_ENRICH_DISMISS_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': HC_CSRF, 'Accept': 'application/json' },
+                body: JSON.stringify({ academic_year: HC_YEAR, row_id: rowId })
+            })
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                if (!data.ok) return;
+                if (rowId === 'all') {
+                    var panel = document.getElementById('enrichmentReviewPanel');
+                    if (panel) panel.remove();
+                    return;
+                }
+                var card = btn ? btn.closest('.enrichment-review-card') : null;
+                if (card) card.remove();
+                updateEnrichmentCounter(data.remaining);
+            });
+        }
 
         function escHtml(s) {
             return String(s || '').replace(/[&<>"']/g, function(c) {

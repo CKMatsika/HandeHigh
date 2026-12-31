@@ -139,6 +139,32 @@ class HardcopyRegisterReconciliationController extends Controller
             ->sortDesc()
             ->values();
 
+        $pendingEnrichmentRows = session($this->enrichmentQueueKey($schoolId, $academicYear), []);
+        $reconciledFormOptions = [];
+        if (! empty($pendingEnrichmentRows)) {
+            $reconciledInForm = $gradeStudents
+                ->filter(fn (Student $s) => isset($recRecords[$s->id]) && $recRecords[$s->id]->status === 'reconciled')
+                ->values();
+
+            $pool = $reconciledInForm->isNotEmpty()
+                ? $reconciledInForm
+                : (empty($reconciledStudentIds)
+                    ? collect()
+                    : Student::where('school_id', $schoolId)
+                        ->whereIn('id', $reconciledStudentIds)
+                        ->where('status', '!=', 'archived')
+                        ->orderBy('last_name')
+                        ->orderBy('first_name')
+                        ->get());
+
+            foreach ($pool as $st) {
+                $reconciledFormOptions[] = [
+                    'id' => (int) $st->id,
+                    'label' => trim($st->last_name . ', ' . $st->first_name) . ' (' . ($st->getRawOriginal('class_name') ?: $st->getRawOriginal('grade') ?: 'Reconciled') . ')',
+                ];
+            }
+        }
+
         return view('admin.student-reconciliation.hardcopy', [
             'school' => $school,
             'academicYear' => $academicYear,
@@ -160,6 +186,8 @@ class HardcopyRegisterReconciliationController extends Controller
             'holdingCount' => $holdingCount,
             'holdingFinanceCounts' => $holdingFinanceCounts,
             'classMapping' => $classMapping,
+            'pendingEnrichmentRows' => $pendingEnrichmentRows,
+            'reconciledFormOptions' => $reconciledFormOptions,
         ]);
     }
 
@@ -1063,7 +1091,7 @@ class HardcopyRegisterReconciliationController extends Controller
 
         $updatedStudents = 0;
         $guardiansLinked = 0;
-        $skippedRows = [];
+        $pendingReviewRows = [];
         $rowNum = 1;
 
         DB::transaction(function () use (
@@ -1077,7 +1105,7 @@ class HardcopyRegisterReconciliationController extends Controller
             $user,
             &$updatedStudents,
             &$guardiansLinked,
-            &$skippedRows,
+            &$pendingReviewRows,
             &$rowNum
         ) {
             while (($cols = fgetcsv($handle)) !== false) {
@@ -1102,9 +1130,21 @@ class HardcopyRegisterReconciliationController extends Controller
 
                 $fullNameQuery = trim("{$firstName} {$lastName}");
                 if ($fullNameQuery === '') {
-                    $skippedRows[] = "Row {$rowNum}: Missing student name.";
                     continue;
                 }
+
+                $payload = [
+                    'first_name' => $firstName,
+                    'other_names' => $otherNames,
+                    'last_name' => $lastName,
+                    'gender' => $row['gender'] ?? '',
+                    'dob' => $row['dob'] ?? ($row['date_of_birth'] ?? ''),
+                    'guardian_name' => $row['guardian_name'] ?? ($row['contact_full_name'] ?? ''),
+                    'relationship' => $row['relationship'] ?? ($row['relationship_to_contact'] ?? 'Guardian'),
+                    'guardian_phone' => $row['guardian_phone'] ?? ($row['contact_phone_number'] ?? ''),
+                    'guardian_whatsapp' => $row['guardian_whatsapp'] ?? ($row['contact_whatsapp_number'] ?? ''),
+                    'guardian_email' => $row['guardian_email'] ?? ($row['contact_email'] ?? ''),
+                ];
 
                 // Match ONLY against already-reconciled students (preferring selected grade first)
                 $ranked = $matcher->rankStudents($fullNameQuery, $gradeScopedStudents, 2, 82);
@@ -1112,102 +1152,44 @@ class HardcopyRegisterReconciliationController extends Controller
                     $ranked = $matcher->rankStudents($fullNameQuery, $reconciledStudents, 2, 86);
                 }
 
+                $skipReason = null;
                 if (empty($ranked)) {
-                    $skippedRows[] = "Row {$rowNum} ({$fullNameQuery}): No already-reconciled student matched — skipped safely.";
-                    continue;
+                    $skipReason = 'Spelling difference — please verify & pick the matching student';
+                } elseif (count($ranked) >= 2 && ($ranked[0]['score'] - $ranked[1]['score']) <= 2 && $ranked[0]['score'] < 96) {
+                    $skipReason = "Ambiguous match between {$ranked[0]['student']->first_name} {$ranked[0]['student']->last_name} and {$ranked[1]['student']->first_name} {$ranked[1]['student']->last_name}";
                 }
 
-                // Guard against ambiguous tie between two different students (e.g. twins with very close first names)
-                if (count($ranked) >= 2 && ($ranked[0]['score'] - $ranked[1]['score']) <= 2 && $ranked[0]['score'] < 96) {
-                    $skippedRows[] = "Row {$rowNum} ({$fullNameQuery}): Ambiguous match between {$ranked[0]['student']->first_name} {$ranked[0]['student']->last_name} and {$ranked[1]['student']->first_name} {$ranked[1]['student']->last_name} — skipped safely.";
+                if ($skipReason !== null) {
+                    // Build ranked Shona-phonetic suggestions from already-reconciled students for 1-click human review
+                    $suggMatches = $matcher->rankStudents($fullNameQuery, $gradeScopedStudents, 5, 35);
+                    if (empty($suggMatches) && $gradeScopedStudents->count() !== $reconciledStudents->count()) {
+                        $suggMatches = $matcher->rankStudents($fullNameQuery, $reconciledStudents, 5, 45);
+                    }
+
+                    $suggestions = array_map(fn ($m) => [
+                        'student_id' => (int) $m['student']->id,
+                        'name' => trim($m['student']->last_name . ', ' . $m['student']->first_name),
+                        'class_name' => $m['student']->getRawOriginal('class_name') ?: $m['student']->getRawOriginal('grade') ?: 'Reconciled',
+                        'score' => (int) $m['score'],
+                    ], $suggMatches);
+
+                    $pendingReviewRows[] = [
+                        'id' => 'row_' . $rowNum . '_' . substr(md5($rowNum . '|' . $fullNameQuery . '|' . microtime(true)), 0, 8),
+                        'row_num' => $rowNum,
+                        'csv_name' => $fullNameQuery,
+                        'reason' => $skipReason,
+                        'payload' => $payload,
+                        'suggestions' => $suggestions,
+                    ];
                     continue;
                 }
 
                 /** @var Student $student */
                 $student = $ranked[0]['student'];
-
-                // 1. Update student Gender, DOB, and Middle Name if provided
-                $studentUpdates = [];
-                $rawGender = strtolower($row['gender'] ?? '');
-                if (in_array($rawGender, ['male', 'm'], true)) {
-                    $studentUpdates['gender'] = 'male';
-                } elseif (in_array($rawGender, ['female', 'f'], true)) {
-                    $studentUpdates['gender'] = 'female';
-                }
-
-                $rawDob = $row['dob'] ?? ($row['date_of_birth'] ?? '');
-                $parsedDob = $this->parseFlexibleDate($rawDob);
-                if ($parsedDob !== null) {
-                    $studentUpdates['date_of_birth'] = $parsedDob;
-                }
-
-                if ($otherNames !== '' && empty($student->other_names)) {
-                    $studentUpdates['other_names'] = $otherNames;
-                }
-
-                if (! empty($studentUpdates)) {
-                    $student->update($studentUpdates);
-                }
-
-                // 2. Link / update Guardian if guardian_name or guardian_phone provided
-                $guardianName = $row['guardian_name'] ?? ($row['contact_full_name'] ?? '');
-                $guardianPhone = $row['guardian_phone'] ?? ($row['contact_phone_number'] ?? '');
-                $guardianWhatsapp = $row['guardian_whatsapp'] ?? ($row['contact_whatsapp_number'] ?? '');
-                $guardianEmail = $row['guardian_email'] ?? ($row['contact_email'] ?? '');
-                $relationship = $row['relationship'] ?? ($row['relationship_to_contact'] ?? 'Guardian');
-                $primaryPhone = $guardianPhone !== '' ? $guardianPhone : $guardianWhatsapp;
-
-                if ($guardianName !== '' || $primaryPhone !== '') {
-                    $canonicalPhone = \App\Services\Auth\PhoneNormalizer::canonical($primaryPhone);
-                    $guardian = null;
-
-                    if (strlen($canonicalPhone) >= 9) {
-                        $last9 = substr($canonicalPhone, -9);
-                        $guardian = \App\Models\Guardian::where('school_id', $schoolId)
-                            ->whereNotNull('phone')
-                            ->where('phone', '!=', '')
-                            ->whereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', '') LIKE ?", ['%' . $last9])
-                            ->get()
-                            ->first(fn ($g) => \App\Services\Auth\PhoneNormalizer::matches($g->phone, $canonicalPhone));
-                    }
-
-                    $parts = preg_split('/\s+/', trim($guardianName), 2, PREG_SPLIT_NO_EMPTY) ?: [];
-                    $gFirst = $parts[0] ?? 'Parent';
-                    $gLast = $parts[1] ?? $student->last_name;
-
-                    if ($guardian) {
-                        $gUpdates = [];
-                        if (empty($guardian->email) && $guardianEmail !== '' && filter_var($guardianEmail, FILTER_VALIDATE_EMAIL)) {
-                            $gUpdates['email'] = $guardianEmail;
-                        }
-                        if (! empty($gUpdates)) {
-                            $guardian->update($gUpdates);
-                        }
-                    } else {
-                        $guardian = \App\Models\Guardian::create([
-                            'school_id' => $schoolId,
-                            'first_name' => $gFirst,
-                            'last_name' => $gLast,
-                            'phone' => $primaryPhone !== '' ? $primaryPhone : null,
-                            'email' => ($guardianEmail !== '' && filter_var($guardianEmail, FILTER_VALIDATE_EMAIL)) ? $guardianEmail : null,
-                        ]);
-                    }
-
-                    $hasPrimary = DB::table('guardian_student')
-                        ->where('student_id', $student->id)
-                        ->where('is_primary', true)
-                        ->exists();
-
-                    $student->guardians()->syncWithoutDetaching([
-                        $guardian->id => [
-                            'relationship' => ucfirst(strtolower(trim($relationship) ?: 'Guardian')),
-                            'is_primary' => ! $hasPrimary,
-                        ],
-                    ]);
-
+                $res = $this->applyEnrichmentToStudent($student, $payload, $schoolId, false);
+                if ($res['guardian_linked']) {
                     $guardiansLinked++;
                 }
-
                 $updatedStudents++;
             }
 
@@ -1218,7 +1200,7 @@ class HardcopyRegisterReconciliationController extends Controller
                 'module' => 'students',
                 'model_type' => Student::class,
                 'model_id' => null,
-                'description' => "Class Register CSV Enrichment ({$year}): updated {$updatedStudents} reconciled student(s), linked/updated {$guardiansLinked} guardian(s), skipped " . count($skippedRows) . ' row(s).',
+                'description' => "Class Register CSV Enrichment ({$year}): updated {$updatedStudents} reconciled student(s), linked/updated {$guardiansLinked} guardian(s), queued " . count($pendingReviewRows) . ' row(s) for manual review.',
                 'ip_address' => request()->ip(),
                 'user_agent' => request()->userAgent(),
             ]);
@@ -1226,9 +1208,260 @@ class HardcopyRegisterReconciliationController extends Controller
 
         fclose($handle);
 
-        return back()
-            ->with('status', "CSV Import Complete: Updated {$updatedStudents} already-reconciled student(s) and linked/updated {$guardiansLinked} guardian(s)." . (count($skippedRows) ? ' (' . count($skippedRows) . ' row(s) skipped safely — see details below.)' : ''))
-            ->with('enrichment_skipped', $skippedRows);
+        $queueKey = $this->enrichmentQueueKey($schoolId, $year);
+        if (! empty($pendingReviewRows)) {
+            session()->put($queueKey, $pendingReviewRows);
+        } else {
+            session()->forget($queueKey);
+        }
+
+        return back()->with(
+            'status',
+            "CSV Import Complete: Updated {$updatedStudents} already-reconciled student(s) and linked/updated {$guardiansLinked} guardian(s)."
+                . (count($pendingReviewRows) ? ' (' . count($pendingReviewRows) . ' row(s) queued safely below for 1-by-1 verification & approval.)' : '')
+        );
+    }
+
+    /**
+     * Accept and apply a single safely-skipped CSV enrichment row to a chosen already-reconciled student.
+     */
+    public function acceptEnrichmentRow(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        $school = $this->resolveSchool($user);
+        if (! $school) {
+            return response()->json(['ok' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $validated = $request->validate([
+            'academic_year' => ['required', 'string', 'regex:/^20\d{2}$/'],
+            'row_id' => ['required', 'string', 'max:80'],
+            'student_id' => ['required', 'integer'],
+            'update_name_spelling' => ['nullable', 'boolean'],
+        ]);
+
+        $schoolId = (int) $school->id;
+        $year = $validated['academic_year'];
+        $rowId = $validated['row_id'];
+        $studentId = (int) $validated['student_id'];
+        $updateName = $request->boolean('update_name_spelling');
+
+        $queueKey = $this->enrichmentQueueKey($schoolId, $year);
+        $queue = session($queueKey, []);
+        $targetIndex = null;
+        foreach ($queue as $idx => $item) {
+            if (($item['id'] ?? '') === $rowId) {
+                $targetIndex = $idx;
+                break;
+            }
+        }
+
+        if ($targetIndex === null) {
+            return response()->json(['ok' => false, 'message' => 'This skipped row was already processed or cleared.'], 404);
+        }
+
+        // Enforce strict reconciled-only safety guard
+        $isReconciled = DB::table('student_register_reconciliations')
+            ->where('school_id', $schoolId)
+            ->where('academic_year', $year)
+            ->where('student_id', $studentId)
+            ->where('status', 'reconciled')
+            ->exists();
+
+        if (! $isReconciled) {
+            return response()->json(['ok' => false, 'message' => 'Selected student is not marked Reconciled ✓ for ' . $year . '.'], 422);
+        }
+
+        $student = Student::where('school_id', $schoolId)
+            ->where('id', $studentId)
+            ->where('status', '!=', 'archived')
+            ->first();
+
+        if (! $student) {
+            return response()->json(['ok' => false, 'message' => 'Student not found.'], 404);
+        }
+
+        $item = $queue[$targetIndex];
+        $payload = $item['payload'] ?? [];
+
+        $res = DB::transaction(function () use ($student, $payload, $schoolId, $updateName, $year, $user, $item) {
+            $applied = $this->applyEnrichmentToStudent($student, $payload, $schoolId, $updateName);
+
+            AuditLog::create([
+                'school_id' => $schoolId,
+                'user_id' => $user?->id,
+                'action' => 'hardcopy_enrichment_review_accept',
+                'module' => 'students',
+                'model_type' => Student::class,
+                'model_id' => $student->id,
+                'description' => "Verified & accepted skipped CSV Row {$item['row_num']} ({$item['csv_name']}) onto reconciled student {$student->first_name} {$student->last_name} ({$year})." . ($updateName ? ' Updated name spelling.' : ''),
+                'ip_address' => request()->ip(),
+                'user_agent' => request()->userAgent(),
+            ]);
+
+            return $applied;
+        });
+
+        array_splice($queue, $targetIndex, 1);
+        if (empty($queue)) {
+            session()->forget($queueKey);
+        } else {
+            session()->put($queueKey, array_values($queue));
+        }
+
+        $student->refresh();
+        $displayName = trim($student->first_name . ' ' . $student->last_name);
+        $guardianNote = $res['guardian_linked'] ? ' + Guardian linked' : '';
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Applied Row {$item['row_num']} to {$displayName}{$guardianNote}.",
+            'remaining' => count($queue),
+        ]);
+    }
+
+    /**
+     * Dismiss a single skipped CSV row or clear the entire review queue.
+     */
+    public function dismissEnrichmentRow(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        $school = $this->resolveSchool($user);
+        if (! $school) {
+            return response()->json(['ok' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $validated = $request->validate([
+            'academic_year' => ['required', 'string', 'regex:/^20\d{2}$/'],
+            'row_id' => ['required', 'string', 'max:80'],
+        ]);
+
+        $schoolId = (int) $school->id;
+        $year = $validated['academic_year'];
+        $queueKey = $this->enrichmentQueueKey($schoolId, $year);
+
+        if ($validated['row_id'] === 'all') {
+            session()->forget($queueKey);
+
+            return response()->json(['ok' => true, 'remaining' => 0]);
+        }
+
+        $queue = session($queueKey, []);
+        $queue = array_values(array_filter($queue, fn ($item) => ($item['id'] ?? '') !== $validated['row_id']));
+
+        if (empty($queue)) {
+            session()->forget($queueKey);
+        } else {
+            session()->put($queueKey, $queue);
+        }
+
+        return response()->json(['ok' => true, 'remaining' => count($queue)]);
+    }
+
+    private function enrichmentQueueKey(int $schoolId, string $academicYear): string
+    {
+        return "hardcopy_enrichment_skipped_{$schoolId}_{$academicYear}";
+    }
+
+    private function applyEnrichmentToStudent(Student $student, array $payload, int $schoolId, bool $updateNameSpelling = false): array
+    {
+        $studentUpdates = [];
+
+        if ($updateNameSpelling) {
+            $fn = trim((string) ($payload['first_name'] ?? ''));
+            $ln = trim((string) ($payload['last_name'] ?? ''));
+            if ($fn !== '') {
+                $studentUpdates['first_name'] = $fn;
+            }
+            if ($ln !== '') {
+                $studentUpdates['last_name'] = $ln;
+            }
+        }
+
+        $rawGender = strtolower(trim((string) ($payload['gender'] ?? '')));
+        if (in_array($rawGender, ['male', 'm'], true)) {
+            $studentUpdates['gender'] = 'male';
+        } elseif (in_array($rawGender, ['female', 'f'], true)) {
+            $studentUpdates['gender'] = 'female';
+        }
+
+        $parsedDob = $this->parseFlexibleDate($payload['dob'] ?? '');
+        if ($parsedDob !== null) {
+            $studentUpdates['date_of_birth'] = $parsedDob;
+        }
+
+        $otherNames = trim((string) ($payload['other_names'] ?? ''));
+        if ($otherNames !== '' && empty($student->other_names)) {
+            $studentUpdates['other_names'] = $otherNames;
+        }
+
+        if (! empty($studentUpdates)) {
+            $student->update($studentUpdates);
+        }
+
+        $guardianLinked = false;
+        $guardianName = trim((string) ($payload['guardian_name'] ?? ''));
+        $guardianPhone = trim((string) ($payload['guardian_phone'] ?? ''));
+        $guardianWhatsapp = trim((string) ($payload['guardian_whatsapp'] ?? ''));
+        $guardianEmail = trim((string) ($payload['guardian_email'] ?? ''));
+        $relationship = trim((string) ($payload['relationship'] ?? '')) ?: 'Guardian';
+        $primaryPhone = $guardianPhone !== '' ? $guardianPhone : $guardianWhatsapp;
+
+        if ($guardianName !== '' || $primaryPhone !== '') {
+            $canonicalPhone = \App\Services\Auth\PhoneNormalizer::canonical($primaryPhone);
+            $guardian = null;
+
+            if (strlen($canonicalPhone) >= 9) {
+                $last9 = substr($canonicalPhone, -9);
+                $guardian = \App\Models\Guardian::where('school_id', $schoolId)
+                    ->whereNotNull('phone')
+                    ->where('phone', '!=', '')
+                    ->whereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', '') LIKE ?", ['%' . $last9])
+                    ->get()
+                    ->first(fn ($g) => \App\Services\Auth\PhoneNormalizer::matches($g->phone, $canonicalPhone));
+            }
+
+            $parts = preg_split('/\s+/', $guardianName, 2, PREG_SPLIT_NO_EMPTY) ?: [];
+            $gFirst = $parts[0] ?? 'Parent';
+            $gLast = $parts[1] ?? $student->last_name;
+
+            if ($guardian) {
+                $gUpdates = [];
+                if (empty($guardian->email) && $guardianEmail !== '' && filter_var($guardianEmail, FILTER_VALIDATE_EMAIL)) {
+                    $gUpdates['email'] = $guardianEmail;
+                }
+                if (! empty($gUpdates)) {
+                    $guardian->update($gUpdates);
+                }
+            } else {
+                $guardian = \App\Models\Guardian::create([
+                    'school_id' => $schoolId,
+                    'first_name' => $gFirst,
+                    'last_name' => $gLast,
+                    'phone' => $primaryPhone !== '' ? $primaryPhone : null,
+                    'email' => ($guardianEmail !== '' && filter_var($guardianEmail, FILTER_VALIDATE_EMAIL)) ? $guardianEmail : null,
+                ]);
+            }
+
+            $hasPrimary = DB::table('guardian_student')
+                ->where('student_id', $student->id)
+                ->where('is_primary', true)
+                ->exists();
+
+            $student->guardians()->syncWithoutDetaching([
+                $guardian->id => [
+                    'relationship' => ucfirst(strtolower($relationship)),
+                    'is_primary' => ! $hasPrimary,
+                ],
+            ]);
+
+            $guardianLinked = true;
+        }
+
+        return [
+            'student_updated' => ! empty($studentUpdates),
+            'guardian_linked' => $guardianLinked,
+        ];
     }
 
     private function parseFlexibleDate(?string $raw): ?string
