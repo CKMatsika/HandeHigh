@@ -15,11 +15,25 @@
                 <a href="{{ route('admin.student-reconciliation.index') }}" class="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition">
                     ← Back to Reconciliation
                 </a>
+                <button type="button" onclick="openCsvEnrichmentModal()" class="rounded-lg border border-indigo-500/60 bg-indigo-600/20 px-3.5 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-600/35 transition">
+                    Upload Class Register CSV (DOB / Gender / Guardians)
+                </button>
                 <button type="button" onclick="openQuickAddModal()" class="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition">
                     + Quick-Add Missing Student
                 </button>
             </div>
         </div>
+
+        @if(session('enrichment_skipped') && count(session('enrichment_skipped')) > 0)
+            <div class="rounded-xl border border-amber-500/40 bg-amber-950/30 p-4 text-xs text-amber-200 space-y-1.5">
+                <div class="font-semibold">Rows skipped safely during CSV Enrichment (only already-reconciled students are updated):</div>
+                <ul class="list-disc pl-5 space-y-0.5 text-[11px]">
+                    @foreach(session('enrichment_skipped') as $skipMsg)
+                        <li>{{ $skipMsg }}</li>
+                    @endforeach
+                </ul>
+            </div>
+        @endif
 
         {{-- Form & Stream Selector Bar --}}
         <form method="GET" action="{{ route('admin.student-reconciliation.hardcopy') }}" class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 flex flex-wrap items-end gap-3">
@@ -358,6 +372,48 @@
         </div>
     </div>
 
+    {{-- Upload Class Register CSV (Update DOB, Gender & Guardians for Already-Reconciled Students Only) --}}
+    <div id="csvEnrichmentModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+        <div class="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4">
+            <div class="flex items-start justify-between gap-2">
+                <div>
+                    <h3 class="text-base font-semibold text-slate-100">Upload Class Register CSV (Reconciled Students Only)</h3>
+                    <p class="text-xs text-slate-400 mt-0.5">
+                        Updates <strong>Gender, Date of Birth, Middle Name, and Guardian details</strong> strictly for students already ticked <strong>Reconciled ✓</strong> in {{ $academicYear }}. Never creates duplicate students.
+                    </p>
+                </div>
+                <button type="button" onclick="closeCsvEnrichmentModal()" class="text-slate-400 hover:text-slate-100">✕</button>
+            </div>
+
+            <form method="POST" action="{{ route('admin.student-reconciliation.hardcopy.enrichment-import') }}" enctype="multipart/form-data" class="space-y-3 text-xs">
+                @csrf
+                <input type="hidden" name="academic_year" value="{{ $academicYear }}">
+                <input type="hidden" name="grade" value="{{ $selectedGrade }}">
+
+                <div class="rounded-xl border border-slate-800 bg-slate-950/50 p-3 space-y-1 text-[11px] text-slate-300">
+                    <div>Target Scope: <strong>{{ $academicYear }} · {{ $selectedGrade }}</strong> (reconciled students only)</div>
+                    <div>Accepted Columns: <code class="text-indigo-300">first_name, other_names, last_name, gender, dob, guardian_name, relationship, guardian_phone, guardian_whatsapp, guardian_email</code></div>
+                    <div class="pt-1">
+                        <a href="{{ route('admin.student-reconciliation.hardcopy.enrichment-template') }}" class="text-indigo-400 hover:underline font-medium">Download sample CSV template →</a>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-slate-300 mb-1">Select CSV File *</label>
+                    <input type="file" name="csv_file" accept=".csv,.txt" required
+                           class="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-slate-100">
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                    <button type="button" onclick="closeCsvEnrichmentModal()" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300">Cancel</button>
+                    <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-500">
+                        Upload &amp; Update Reconciled Students
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     {{-- Quick-Add Missing Student Modal --}}
     <div id="quickAddModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
         <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4">
@@ -437,6 +493,14 @@
         }
         function closeQuickAddModal() {
             var m = document.getElementById('quickAddModal');
+            if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+        }
+        function openCsvEnrichmentModal() {
+            var m = document.getElementById('csvEnrichmentModal');
+            if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
+        }
+        function closeCsvEnrichmentModal() {
+            var m = document.getElementById('csvEnrichmentModal');
             if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
         }
 
