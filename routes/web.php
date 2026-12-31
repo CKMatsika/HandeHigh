@@ -76,6 +76,10 @@ Route::middleware(['auth'])->group(function () {
         ->name('assistant.report.show');
     Route::get('/assistant/report/{token}/csv', [\App\Http\Controllers\PageGuideController::class, 'downloadReportCsv'])
         ->name('assistant.report.csv');
+    Route::get('/notifications/feed', [\App\Http\Controllers\NotificationFeedController::class, 'feed'])
+        ->name('notifications.feed');
+    Route::post('/notifications/mark-read', [\App\Http\Controllers\NotificationFeedController::class, 'markRead'])
+        ->name('notifications.mark-read');
     Route::get('/password/first-login', [\App\Http\Controllers\Auth\FirstLoginPasswordController::class, 'show'])->name('password.first-login');
     Route::post('/password/first-login', [\App\Http\Controllers\Auth\FirstLoginPasswordController::class, 'update'])->name('password.first-login.update');
 

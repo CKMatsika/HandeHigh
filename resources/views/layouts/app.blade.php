@@ -949,6 +949,21 @@
                                 <span aria-hidden="true">✨</span>
                                 <span class="hidden sm:inline">Guide</span>
                             </button>
+                            <div class="relative" id="erpNotifWrap">
+                                <button type="button" id="erpNotifBtn" class="relative inline-flex items-center justify-center rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 transition" title="Live Notifications & Approval Updates">
+                                    <span aria-hidden="true">🔔</span>
+                                    <span id="erpNotifBadge" class="hidden absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">0</span>
+                                </button>
+                                <div id="erpNotifDropdown" class="hidden absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden" style="z-index: 70;">
+                                    <div class="flex items-center justify-between border-b border-slate-800 px-3.5 py-2.5 text-xs">
+                                        <span class="font-bold text-slate-100">Notifications</span>
+                                        <button type="button" id="erpNotifMarkAllBtn" class="text-[11px] font-semibold text-indigo-300 hover:underline">Mark all read</button>
+                                    </div>
+                                    <div id="erpNotifList" class="max-h-80 overflow-y-auto divide-y divide-slate-800 text-xs">
+                                        <div class="p-4 text-center text-slate-400">Checking updates…</div>
+                                    </div>
+                                </div>
+                            </div>
                             <button type="button" id="erpThemeQuickToggle" class="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 transition" title="Switch between Daylight (Light) and Dark mode">
                                 <span id="erpThemeQuickIcon" aria-hidden="true">☀️</span>
                                 <span id="erpThemeQuickLabel" class="hidden sm:inline">Daylight</span>
@@ -2331,6 +2346,97 @@
                                 popup.style.top = c.top + 'px';
                             }
                         });
+                    });
+                })();
+            </script>
+            <script>
+                (function() {
+                    var FEED_URL = @json(route('notifications.feed'));
+                    var MARK_URL = @json(route('notifications.mark-read'));
+                    var N_CSRF = @json(csrf_token());
+
+                    function escN(s) {
+                        return String(s || '').replace(/[&<>"']/g, function(c) {
+                            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+                        });
+                    }
+
+                    document.addEventListener('DOMContentLoaded', function() {
+                        var btn = document.getElementById('erpNotifBtn');
+                        var dd = document.getElementById('erpNotifDropdown');
+                        var badge = document.getElementById('erpNotifBadge');
+                        var list = document.getElementById('erpNotifList');
+                        var markAll = document.getElementById('erpNotifMarkAllBtn');
+                        if (!btn || !dd || !badge || !list) return;
+
+                        function renderFeed(data) {
+                            var unread = Number(data.unread_count || 0);
+                            if (unread > 0) {
+                                badge.textContent = unread > 9 ? '9+' : String(unread);
+                                badge.classList.remove('hidden');
+                            } else {
+                                badge.classList.add('hidden');
+                            }
+
+                            var items = data.items || [];
+                            if (!items.length) {
+                                list.innerHTML = '<div class="p-4 text-center text-slate-400">No notifications yet.</div>';
+                                return;
+                            }
+
+                            list.innerHTML = items.map(function(it) {
+                                var bg = it.read ? '' : 'bg-indigo-950/35';
+                                var dot = it.read ? '' : '<span class="inline-block h-2 w-2 rounded-full bg-amber-400 mr-1.5"></span>';
+                                return '<a href="' + escN(it.url || '#') + '" data-notif-id="' + escN(it.id) + '" class="erp-notif-item block px-3.5 py-2.5 hover:bg-slate-800/70 transition ' + bg + '">'
+                                    + '<div class="font-semibold text-slate-100">' + dot + escN(it.title) + '</div>'
+                                    + '<div class="text-[11px] text-slate-300 mt-0.5 leading-snug">' + escN(it.message) + '</div>'
+                                    + '<div class="text-[10px] text-slate-500 mt-1">' + escN(it.time_ago) + '</div>'
+                                    + '</a>';
+                            }).join('');
+
+                            list.querySelectorAll('.erp-notif-item').forEach(function(a) {
+                                a.addEventListener('click', function() {
+                                    var nid = a.getAttribute('data-notif-id');
+                                    if (nid && navigator.sendBeacon) {
+                                        var fd = new FormData();
+                                        fd.append('_token', N_CSRF);
+                                        fd.append('id', nid);
+                                        navigator.sendBeacon(MARK_URL, fd);
+                                    }
+                                });
+                            });
+                        }
+
+                        function pollFeed() {
+                            if (document.hidden) return;
+                            fetch(FEED_URL, { headers: { 'Accept': 'application/json' } })
+                                .then(function(r) { return r.ok ? r.json() : null; })
+                                .then(function(d) { if (d) renderFeed(d); })
+                                .catch(function() {});
+                        }
+
+                        btn.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                            dd.classList.toggle('hidden');
+                            if (!dd.classList.contains('hidden')) pollFeed();
+                        });
+
+                        document.addEventListener('click', function(e) {
+                            if (!e.target.closest('#erpNotifWrap')) dd.classList.add('hidden');
+                        });
+
+                        if (markAll) {
+                            markAll.addEventListener('click', function() {
+                                fetch(MARK_URL, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': N_CSRF },
+                                    body: JSON.stringify({})
+                                }).then(function() { pollFeed(); });
+                            });
+                        }
+
+                        pollFeed();
+                        setInterval(pollFeed, 30000);
                     });
                 })();
             </script>

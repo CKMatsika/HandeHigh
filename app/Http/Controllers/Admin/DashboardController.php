@@ -28,6 +28,14 @@ class DashboardController extends Controller
 
         $projects = Project::where('school_id', $school->id)->get();
 
+        $pendingRequisitions = \App\Models\ProcurementRequisition::with(['requester', 'department'])
+            ->withCount('items')
+            ->where('school_id', $school->id)
+            ->where('status', 'submitted')
+            ->latest('submitted_at')
+            ->limit(10)
+            ->get();
+
         // Get statistics for headmaster dashboard (single source of truth: Student::operationalActive)
         $stats = [
             'total_students' => \App\Models\Student::operationalActive($school->id)->count(),
@@ -37,7 +45,7 @@ class DashboardController extends Controller
             'pending_enrollments' => $school->enrollments()->where('status', 'pending')->count(),
             'today_attendance' => $school->attendances()->whereDate('attendance_date', now()->toDateString())->count(),
             'total_fees_collected' => $school->payments()->sum('amount'),
-            'pending_procurement' => 0,
+            'pending_procurement' => \App\Models\ProcurementRequisition::where('school_id', $school->id)->where('status', 'submitted')->count(),
             'projects' => [
                 'active' => $projects->whereIn('status', ['active', 'in_progress', 'approved'])->count(),
                 'pending' => $projects->where('status', 'pending')->count(),
@@ -72,6 +80,7 @@ class DashboardController extends Controller
             'stats',
             'schemesStats',
             'recentSubmittedSchemes',
+            'pendingRequisitions',
             'enrollmentReport',
             'teachersReport',
             'employeesReport',

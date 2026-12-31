@@ -108,8 +108,8 @@ class LeadershipDashboardReportService
             $gradeStudents = $students->filter(fn ($s) => strcasecmp($placements[$s->id]['grade'], $grade) === 0);
 
             // Canonical streams in this grade (combines "North" + "Form 2 North", "Lowers 6 Sciences" + "Lower 6 Sciences", etc.)
-            $gradeStreams = $gradeStudents->map(fn ($s) => $placements[$s->id]['stream'])
-                ->concat($gradeClasses->map(fn ($c) => $classMapping->canonicalStreamName($c->name)))
+            $gradeStreams = $gradeStudents->toBase()->map(fn ($s) => $placements[$s->id]['stream'])
+                ->concat($gradeClasses->toBase()->map(fn ($c) => $classMapping->canonicalStreamName($c->name)))
                 ->filter()
                 ->unique()
                 ->sortBy(fn ($st) => sprintf('%02d_%s', $streamOrder[$st] ?? 99, $st))

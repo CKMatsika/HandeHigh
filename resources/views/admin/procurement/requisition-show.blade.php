@@ -28,6 +28,23 @@
         <div class="rounded-lg border border-rose-700 bg-rose-950/50 px-4 py-3 text-sm text-rose-200">{{ $errors->first() }}</div>
     @endif
 
+    @if($requisition->status === 'submitted')
+        <div class="rounded-xl border border-indigo-500/40 bg-indigo-950/35 px-4 py-3 text-xs text-indigo-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <strong>Sent for Superior Authorization:</strong> This requisition is now highlighted on the <strong>Headmaster Dashboard</strong> and <strong>Procurement Hub</strong> for review by authorized superiors (Headmaster, Deputy Headmaster, Bursar, or another Super-Admin). You will receive a live bell notification as soon as it is approved or rejected.
+            </div>
+            <span class="rounded-full bg-amber-500/20 border border-amber-500/40 px-2.5 py-0.5 font-semibold text-amber-300 shrink-0">Pending Approval</span>
+        </div>
+    @elseif($requisition->status === 'approved')
+        <div class="rounded-xl border border-emerald-500/40 bg-emerald-950/35 px-4 py-3 text-xs text-emerald-200">
+            <strong>Authorized &amp; Approved:</strong> This requisition has been approved and is ready for RFQ or Purchase Order creation.
+        </div>
+    @elseif($requisition->status === 'rejected')
+        <div class="rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 text-xs text-rose-200">
+            <strong>Returned / Rejected:</strong> Review the comments in Approval history below. You may revise and resubmit if needed.
+        </div>
+    @endif
+
     <section class="grid grid-cols-1 gap-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 md:grid-cols-3">
         <div><p class="text-xs uppercase text-slate-500">Department</p><p class="mt-1 text-sm text-slate-200">{{ $requisition->department?->name ?? 'Not specified' }}</p></div>
         <div><p class="text-xs uppercase text-slate-500">Delivery warehouse</p><p class="mt-1 text-sm text-slate-200">{{ $requisition->deliveryWarehouse?->name ?? 'Stores to assign' }}</p></div>
