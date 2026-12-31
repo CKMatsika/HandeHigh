@@ -69,6 +69,9 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/assistant/page-guide', [\App\Http\Controllers\PageGuideController::class, 'guide'])
         ->middleware('throttle:30,1')
         ->name('assistant.page-guide');
+    Route::post('/assistant/extract-photo', [\App\Http\Controllers\PageGuideController::class, 'extractFromPhoto'])
+        ->middleware('throttle:15,1')
+        ->name('assistant.extract-photo');
     Route::get('/assistant/report/{token}', [\App\Http\Controllers\PageGuideController::class, 'showReport'])
         ->name('assistant.report.show');
     Route::get('/assistant/report/{token}/csv', [\App\Http\Controllers\PageGuideController::class, 'downloadReportCsv'])

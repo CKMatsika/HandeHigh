@@ -1756,10 +1756,39 @@
                 </div>
 
                 <!-- Interactive Question Input Footer -->
+                @php
+                    $canDigitizePhotos = ! ($user->hasRole('parent') && ! $user->hasAnyRole(['super-admin', 'admin', 'school-admin', 'headmaster', 'deputy-headmaster', 'registrar', 'bursar', 'accounts-clerk', 'teacher']));
+                @endphp
                 <div id="erpAiGuideFooter" class="border-t border-slate-800 bg-slate-950/70 p-3 space-y-2">
-                    <form id="erpAiGuideAskForm" class="flex items-center gap-2">
+                    @if($canDigitizePhotos)
+                        <div id="erpAiGuidePhotoBar" class="hidden rounded-lg border border-indigo-500/40 bg-indigo-950/35 px-2.5 py-2 space-y-1.5 text-[11px]">
+                            <div class="flex items-center justify-between gap-2">
+                                <span id="erpAiGuidePhotoLabel" class="font-semibold text-indigo-200 truncate"></span>
+                                <button type="button" id="erpAiGuidePhotoClear" class="text-slate-400 hover:text-rose-300 font-semibold">✕ Clear</button>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <label class="text-[10px] text-slate-400 shrink-0">Format:</label>
+                                <select id="erpAiGuideDocType" class="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100">
+                                    <option value="auto">Auto-detect sheet type</option>
+                                    <option value="teacher_allocations">Teacher Class &amp; Subject Allocations CSV</option>
+                                    <option value="class_register">Class Register CSV (DOB / Gender / Guardians)</option>
+                                    <option value="general_table">General School Table CSV</option>
+                                </select>
+                            </div>
+                        </div>
+                    @endif
+                    <form id="erpAiGuideAskForm" class="flex items-center gap-1.5">
+                        @if($canDigitizePhotos)
+                            <input type="file" id="erpAiGuidePhotoInput" accept="image/*" multiple class="hidden">
+                            <button type="button" id="erpAiGuidePhotoBtn"
+                                    class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 transition shrink-0"
+                                    style="min-height: 2.2rem;"
+                                    title="Attach 1-3 photos of handwritten sheets to extract a clean CSV">
+                                📎
+                            </button>
+                        @endif
                         <input type="text" id="erpAiGuideQuestionInput" autocomplete="off"
-                               placeholder="Ask about any page or request a student report…"
+                               placeholder="Ask about any page, request a report, or attach a photo…"
                                class="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500" style="min-height: 2.2rem;">
                         <button type="submit" id="erpAiGuideAskSubmit"
                                 class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 transition shrink-0" style="min-height: 2.2rem;">
@@ -1777,7 +1806,9 @@
                 (function() {
                     var POS_KEY = 'handehigh_ai_guide_pos_v1';
                     var ENDPOINT = @json(route('assistant.page-guide'));
+                    var PHOTO_ENDPOINT = @json(route('assistant.extract-photo'));
                     var CSRF = @json(csrf_token());
+                    var pendingPhotoFiles = [];
                     var loadedForPath = null;
                     var isMinimized = false;
                     var lastGuideData = null;
@@ -2108,9 +2139,130 @@
                         askForm.addEventListener('submit', function(e) {
                             e.preventDefault();
                             var q = questionInput.value.trim();
+                            if (pendingPhotoFiles.length > 0) {
+                                submitPhotosForCsv(q);
+                                return;
+                            }
                             if (!q) return;
                             fetchGuide(q);
                         });
+
+                        // Optional Photo-to-CSV attachment + automatic browser image compression
+                        var photoInput = document.getElementById('erpAiGuidePhotoInput');
+                        var photoBtn = document.getElementById('erpAiGuidePhotoBtn');
+                        var photoBar = document.getElementById('erpAiGuidePhotoBar');
+                        var photoLabel = document.getElementById('erpAiGuidePhotoLabel');
+                        var photoClear = document.getElementById('erpAiGuidePhotoClear');
+                        var docTypeSel = document.getElementById('erpAiGuideDocType');
+
+                        function clearPendingPhotos() {
+                            pendingPhotoFiles = [];
+                            if (photoInput) photoInput.value = '';
+                            if (photoBar) photoBar.classList.add('hidden');
+                            if (askSubmit) askSubmit.textContent = 'Ask';
+                        }
+
+                        function compressPhoto(file) {
+                            return new Promise(function(resolve) {
+                                if (!file || !file.type || file.type.indexOf('image/') !== 0) {
+                                    resolve(file);
+                                    return;
+                                }
+                                var reader = new FileReader();
+                                reader.onload = function(ev) {
+                                    var img = new Image();
+                                    img.onload = function() {
+                                        var maxDim = 1600;
+                                        var w = img.width, h = img.height;
+                                        if (w > maxDim || h > maxDim) {
+                                            var scale = Math.min(maxDim / w, maxDim / h);
+                                            w = Math.round(w * scale);
+                                            h = Math.round(h * scale);
+                                        }
+                                        var canvas = document.createElement('canvas');
+                                        canvas.width = w;
+                                        canvas.height = h;
+                                        var ctx = canvas.getContext('2d');
+                                        ctx.drawImage(img, 0, 0, w, h);
+                                        canvas.toBlob(function(blob) {
+                                            if (blob) {
+                                                resolve(new File([blob], (file.name || 'sheet').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }));
+                                            } else {
+                                                resolve(file);
+                                            }
+                                        }, 'image/jpeg', 0.84);
+                                    };
+                                    img.onerror = function() { resolve(file); };
+                                    img.src = ev.target.result;
+                                };
+                                reader.onerror = function() { resolve(file); };
+                                reader.readAsDataURL(file);
+                            });
+                        }
+
+                        function submitPhotosForCsv(instruction) {
+                            if (!pendingPhotoFiles.length) return;
+                            askSubmit.disabled = true;
+                            askSubmit.textContent = 'Reading…';
+                            if (photoLabel) photoLabel.textContent = 'Compressing & reading handwriting with Gemini Vision…';
+
+                            Promise.all(pendingPhotoFiles.slice(0, 3).map(compressPhoto))
+                                .then(function(compressedFiles) {
+                                    var fd = new FormData();
+                                    compressedFiles.forEach(function(f) { fd.append('images[]', f); });
+                                    if (instruction) fd.append('instruction', instruction);
+                                    if (docTypeSel) fd.append('document_type', docTypeSel.value || 'auto');
+
+                                    return fetch(PHOTO_ENDPOINT, {
+                                        method: 'POST',
+                                        headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
+                                        body: fd
+                                    });
+                                })
+                                .then(function(r) { return r.json(); })
+                                .then(function(data) {
+                                    if (data && data.ok) {
+                                        renderGuide(data);
+                                        body.scrollTop = 0;
+                                        questionInput.value = '';
+                                        clearPendingPhotos();
+                                    } else {
+                                        var ansWrap = document.getElementById('erpAiGuideAnswerWrap');
+                                        var ansText = document.getElementById('erpAiGuideAnswerText');
+                                        if (ansWrap && ansText) {
+                                            ansText.textContent = (data && (data.answer || data.message)) || 'Could not read that photo. Please try a clearer image.';
+                                            ansWrap.classList.remove('hidden');
+                                            body.scrollTop = 0;
+                                        }
+                                        clearPendingPhotos();
+                                    }
+                                })
+                                .catch(function() {
+                                    alert('Network error while uploading photo. Please check your connection and try again.');
+                                    clearPendingPhotos();
+                                })
+                                .finally(function() {
+                                    askSubmit.disabled = false;
+                                    askSubmit.textContent = pendingPhotoFiles.length ? 'Read CSV' : 'Ask';
+                                });
+                        }
+
+                        if (photoBtn && photoInput) {
+                            photoBtn.addEventListener('click', function() { photoInput.click(); });
+                            photoInput.addEventListener('change', function() {
+                                var files = Array.prototype.slice.call(photoInput.files || [], 0, 3);
+                                if (!files.length) return;
+                                pendingPhotoFiles = files;
+                                if (photoLabel) {
+                                    photoLabel.textContent = '📎 ' + files.length + ' photo(s) ready · click Read CSV';
+                                }
+                                if (photoBar) photoBar.classList.remove('hidden');
+                                if (askSubmit) askSubmit.textContent = 'Read CSV';
+                            });
+                        }
+                        if (photoClear) {
+                            photoClear.addEventListener('click', clearPendingPhotos);
+                        }
 
                         // Smooth Mouse + Touch Dragging anywhere on screen
                         var dragging = false, offsetX = 0, offsetY = 0;

@@ -5,12 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\School;
 use App\Models\User;
 use App\Services\AIReportBuilderService;
+use App\Services\GeminiAIService;
 use App\Services\PageGuideAIService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 
 class PageGuideController extends Controller
 {
@@ -122,6 +124,203 @@ class PageGuideController extends Controller
             fclose($out);
         }, $filename, [
             'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * Read 1-3 uploaded photos of handwritten/printed school sheets using Gemini Vision,
+     * extract a clean structured table, and cache it as a private downloadable CSV + printable preview.
+     * Strictly read-only: NEVER writes to the database and NEVER persists uploaded photos to disk.
+     */
+    public function extractFromPhoto(Request $request, GeminiAIService $gemini): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user) {
+            abort(401);
+        }
+
+        // Restrict photo-to-CSV digitization to staff/admin roles (never parent-only accounts)
+        $isParentOnly = method_exists($user, 'hasRole')
+            && $user->hasRole('parent')
+            && ! $user->hasAnyRole(['super-admin', 'admin', 'school-admin', 'headmaster', 'deputy-headmaster', 'registrar', 'bursar', 'accounts-clerk', 'teacher']);
+
+        if ($isParentOnly) {
+            return response()->json([
+                'ok' => false,
+                'answer' => 'Photo-to-CSV digitization is available for authorized school staff and administrators only.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'images' => ['required', 'array', 'min:1', 'max:3'],
+            'images.*' => ['required', 'file', 'mimes:jpeg,jpg,png,webp', 'max:6144'],
+            'instruction' => ['nullable', 'string', 'max:400'],
+            'document_type' => ['nullable', 'in:auto,class_register,teacher_allocations,general_table'],
+        ]);
+
+        if (! $gemini->isConfigured()) {
+            return response()->json([
+                'ok' => false,
+                'provider_label' => 'Hande High AI Guide',
+                'answer' => 'Gemini Vision is not configured yet. Please ensure GEMINI_API_KEY is set in Laravel Cloud environment variables so I can read handwritten photos.',
+            ], 422);
+        }
+
+        $inlineImages = [];
+        foreach ($request->file('images', []) as $file) {
+            $raw = file_get_contents($file->getRealPath());
+            if ($raw === false || $raw === '') {
+                continue;
+            }
+            $inlineImages[] = [
+                'mime_type' => $file->getMimeType() ?: 'image/jpeg',
+                'data' => base64_encode($raw),
+            ];
+        }
+
+        if (empty($inlineImages)) {
+            return response()->json([
+                'ok' => false,
+                'answer' => 'Could not read the uploaded photo(s). Please try again with a clear JPEG or PNG image.',
+            ], 422);
+        }
+
+        $docType = (string) ($validated['document_type'] ?? 'auto');
+        $instruction = trim((string) ($validated['instruction'] ?? ''));
+
+        $schemaHint = match ($docType) {
+            'class_register' => 'Use these exact column headers: ["first_name","other_names","last_name","gender","dob","grade","stream","guardian_name","relationship","guardian_phone","guardian_whatsapp","guardian_email"]. Format dob as YYYY-MM-DD, gender as male or female, and keep Zimbabwe phone numbers with leading 0 (e.g. 0771234567) or +263/+27.',
+            'teacher_allocations' => 'Use these exact column headers: ["teacher_name","employee_code","grade","stream","class_name","subject","role_or_notes"].',
+            default => 'If the sheet looks like a student class register with DOB/Gender/Guardians, use ["first_name","other_names","last_name","gender","dob","grade","stream","guardian_name","relationship","guardian_phone","guardian_whatsapp","guardian_email"]. If it looks like teacher class/subject allocations, use ["teacher_name","employee_code","grade","stream","class_name","subject","role_or_notes"]. Otherwise choose clean, concise snake_case column headers that faithfully capture every column on the sheet.',
+        };
+
+        $systemPrompt = implode("\n", [
+            'You are a meticulous data-entry & handwriting OCR specialist for Hande High School ERP (Zimbabwe secondary school).',
+            'Your job is to read the uploaded handwritten or printed school sheet(s) accurately and return ONLY valid JSON.',
+            'RULES:',
+            '1. Read EVERY visible data row across all uploaded image(s) carefully. Skip sample placeholder rows like "John Doe / Jane Doe".',
+            '2. ' . $schemaHint,
+            '3. Preserve Shona and Zimbabwean names carefully. If a handwritten name, date, or phone digit is genuinely unclear, make your best reading and list that row in "warnings" so the administrator knows to double-check it.',
+            '4. Every row in "rows" MUST have the exact same number of string elements as "columns" (use empty string "" for blank cells).',
+            '5. Never invent rows that are not visible in the image(s).',
+            'Return ONLY valid JSON with these exact keys:',
+            '- "title": string (short descriptive title, e.g. "Teacher Class & Subject Allocations (Draft CSV)" or "Form 3 East Class Register (Draft CSV)")',
+            '- "detected_type": string (one of: "class_register", "teacher_allocations", "general_table")',
+            '- "columns": array of column header strings',
+            '- "rows": array of arrays of strings (matching columns order)',
+            '- "warnings": array of 0 to 8 short notes flagging unclear handwriting or missing digits to verify',
+            '- "guidance": string (2-3 warm sentences summarizing what was extracted and advising the user to verify any flagged items before importing into the ERP)',
+        ]);
+
+        $userPrompt = 'Please transcribe the attached ' . count($inlineImages) . ' photo(s) into a clean structured CSV dataset.'
+            . ($instruction !== '' ? "\nUser note: {$instruction}" : '');
+
+        $extracted = $gemini->jsonWithImages($userPrompt, $inlineImages, $systemPrompt);
+
+        if (! is_array($extracted) || empty($extracted['columns']) || ! is_array($extracted['rows'] ?? null)) {
+            return response()->json([
+                'ok' => false,
+                'provider_label' => 'Gemini Vision',
+                'answer' => 'I had trouble reading a clear table from that photo (' . ($gemini->lastError() ?: 'no structured rows detected') . '). Try taking a brighter, flat, straight-on photo and uploading again.',
+            ], 422);
+        }
+
+        $columns = array_values(array_map(fn ($c) => trim((string) $c), (array) $extracted['columns']));
+        $colCount = count($columns);
+        $cleanRows = [];
+        foreach ((array) $extracted['rows'] as $r) {
+            if (! is_array($r)) {
+                continue;
+            }
+            $cells = array_values(array_map(fn ($v) => trim((string) $v), $r));
+            if (count(array_filter($cells, fn ($v) => $v !== '')) === 0) {
+                continue;
+            }
+            // Pad or trim to match exact column count
+            while (count($cells) < $colCount) {
+                $cells[] = '';
+            }
+            $cleanRows[] = array_slice($cells, 0, $colCount);
+        }
+
+        $school = $this->resolveSchool($user);
+        $title = trim((string) ($extracted['title'] ?? 'Extracted Photo CSV'));
+        $detectedType = (string) ($extracted['detected_type'] ?? 'general_table');
+        $warnings = array_values(array_slice(array_filter(array_map('strval', (array) ($extracted['warnings'] ?? []))), 0, 8));
+        $guidance = trim((string) ($extracted['guidance'] ?? ''));
+
+        $token = Str::random(32);
+        $reportPayload = [
+            'token' => $token,
+            'user_id' => (int) $user->id,
+            'school_id' => (int) ($school?->id ?? 0),
+            'school_name' => (string) ($school?->name ?? 'Hande High School'),
+            'generated_by' => (string) $user->name,
+            'generated_at' => now()->format('d M Y, H:i'),
+            'report_type' => 'photo_csv_' . $detectedType,
+            'title' => $title,
+            'subtitle' => 'Read-Only AI Handwriting Extraction · Verify before importing (' . count($inlineImages) . ' photo(s))',
+            'metrics' => [
+                ['label' => 'Rows Extracted', 'value' => number_format(count($cleanRows))],
+                ['label' => 'Columns', 'value' => number_format($colCount)],
+                ['label' => 'Photos Read', 'value' => (string) count($inlineImages)],
+                ['label' => 'Items to Verify', 'value' => number_format(count($warnings))],
+            ],
+            'columns' => $columns,
+            'rows' => $cleanRows,
+        ];
+
+        Cache::put("ai_guide_report:{$token}", $reportPayload, now()->addHours(2));
+
+        // Suggest the matching authorized ERP page based on what was scanned
+        $authorizedPages = $this->buildAuthorizedPages($user);
+        $authByKey = collect($authorizedPages)->keyBy('key');
+        $suggestedLinks = [];
+        if ($detectedType === 'class_register' && $authByKey->has('hardcopy_reconciliation')) {
+            $suggestedLinks[] = $authByKey->get('hardcopy_reconciliation');
+        } elseif ($detectedType === 'teacher_allocations' && $authByKey->has('deputy_dashboard')) {
+            $suggestedLinks[] = $authByKey->get('deputy_dashboard');
+        }
+        if ($authByKey->has('students') && $detectedType === 'class_register') {
+            $suggestedLinks[] = $authByKey->get('students');
+        }
+
+        $answerText = ($guidance !== '' ? $guidance : "I read " . count($cleanRows) . " row(s) from your photo(s) and prepared a clean CSV file ready for review.")
+            . (! empty($warnings) ? "\n\nPlease double-check:\n• " . implode("\n• ", $warnings) : '');
+
+        return response()->json([
+            'ok' => true,
+            'provider' => 'gemini',
+            'provider_label' => 'Gemini Vision (Read-Only OCR)',
+            'page_title' => $title,
+            'summary' => 'Photo digitization completed safely (read-only). Your photo was processed in memory and not stored on the server.',
+            'steps' => [
+                'Click Open / Print / Share ↗ or Download CSV below to inspect all ' . count($cleanRows) . ' extracted row(s).',
+                'Double-check any uncertain handwritten spellings or phone digits in Excel/LibreOffice and save.',
+                $detectedType === 'class_register'
+                    ? 'Open Hardcopy Register Reconciliation and use "Upload Class Register CSV" to update your reconciled students safely.'
+                    : 'Once verified, tell me if you want a guided step-by-step walkthrough (or a 1-click importer) to apply this CSV into the system safely.',
+            ],
+            'tip' => 'Tip: Bright natural light and holding your phone flat above the page gives the cleanest handwriting accuracy.',
+            'answer' => $answerText,
+            'suggested_questions' => [
+                'How do I safely upload this CSV into the system?',
+                'Can you check what fields are required before importing?',
+                'Show me a student listing report to cross-check',
+            ],
+            'suggested_links' => $suggestedLinks,
+            'live_report' => [
+                'authorized' => true,
+                'token' => $token,
+                'title' => $title,
+                'subtitle' => $reportPayload['subtitle'],
+                'total_rows' => count($cleanRows),
+                'metrics' => $reportPayload['metrics'],
+                'columns' => $columns,
+                'preview_rows' => array_slice($cleanRows, 0, 5),
+                'view_url' => route('assistant.report.show', ['token' => $token]),
+                'csv_url' => route('assistant.report.csv', ['token' => $token]),
+            ],
         ]);
     }
 

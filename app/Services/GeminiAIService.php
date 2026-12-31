@@ -131,4 +131,103 @@ class GeminiAIService
 
         return $decoded;
     }
+
+    /**
+     * Send one or more inline images alongside a prompt and return a structured JSON response.
+     * Images are sent in-memory and never persisted to disk.
+     *
+     * @param  array<int, array{mime_type: string, data: string}>  $images
+     * @return array<string, mixed>|null
+     */
+    public function jsonWithImages(string $prompt, array $images, ?string $systemPrompt = null, ?string $model = null): ?array
+    {
+        $this->lastError = null;
+
+        if (! $this->isConfigured()) {
+            $this->lastError = 'Gemini API key is not configured.';
+
+            return null;
+        }
+
+        $targetModel = $model ?: $this->defaultModel;
+        $parts = [['text' => $prompt]];
+
+        foreach ($images as $img) {
+            if (empty($img['mime_type']) || empty($img['data'])) {
+                continue;
+            }
+            $parts[] = [
+                'inline_data' => [
+                    'mime_type' => $img['mime_type'],
+                    'data' => $img['data'],
+                ],
+            ];
+        }
+
+        $payload = [
+            'contents' => [
+                [
+                    'role' => 'user',
+                    'parts' => $parts,
+                ],
+            ],
+            'generationConfig' => [
+                'responseMimeType' => 'application/json',
+            ],
+        ];
+
+        if (filled($systemPrompt)) {
+            $payload['systemInstruction'] = [
+                'parts' => [['text' => $systemPrompt]],
+            ];
+        }
+
+        try {
+            $url = sprintf('%s/models/%s:generateContent?key=%s', $this->baseUrl, rawurlencode($targetModel), rawurlencode((string) $this->apiKey));
+            $response = Http::acceptJson()
+                ->timeout(max(60, $this->timeout))
+                ->post($url, $payload);
+
+            $response->throw();
+
+            $content = data_get($response->json(), 'candidates.0.content.parts.0.text');
+            if (! filled($content)) {
+                $this->lastError = 'Gemini Vision returned an empty response.';
+
+                return null;
+            }
+
+            $cleaned = trim((string) preg_replace('/^```(?:json)?\s*|\s*```$/i', '', trim((string) $content)));
+            $decoded = json_decode($cleaned, true);
+
+            if (! is_array($decoded)) {
+                $this->lastError = 'Gemini Vision returned non-JSON content.';
+
+                return null;
+            }
+
+            return $decoded;
+        } catch (RequestException $e) {
+            $status = $e->response?->status();
+            $apiMessage = data_get($e->response?->json(), 'error.message') ?: $e->getMessage();
+            $this->lastError = "Gemini Vision HTTP {$status}: {$apiMessage}";
+
+            Log::warning('Gemini Vision HTTP error', [
+                'status' => $status,
+                'message' => $apiMessage,
+                'model' => $targetModel,
+            ]);
+
+            return null;
+        } catch (Throwable $e) {
+            $this->lastError = $e->getMessage();
+
+            Log::warning('Gemini Vision request failed', [
+                'message' => $e->getMessage(),
+                'model' => $targetModel,
+            ]);
+
+            return null;
+        }
+    }
 }
