@@ -147,8 +147,7 @@ class UserManagementController extends Controller
         }
 
         // Log the creation
-        AuditService::log($school->id, auth()->id(), 'create', 'user', $user->id, 
-            "User created: {$user->name}", request()->ip(), request()->userAgent(), 'user-management');
+        AuditService::log('create', $user, "User created: {$user->name}", 'user-management');
 
         return redirect()->route('admin.user-management.index')
             ->with('success', 'User created successfully.');
@@ -216,8 +215,9 @@ class UserManagementController extends Controller
             $user->update(['profile_photo' => $photoPath]);
         }
 
-        // Update roles
-        $user->syncRoles($request->roles);
+        // Update roles (resolve Role models by ID so Spatie never treats numeric IDs as role names)
+        $rolesToSync = Role::whereIn('id', $request->roles)->where('guard_name', 'web')->get();
+        $user->syncRoles($rolesToSync);
 
         // Synchronize Teacher profile if teacher role is active
         if ($user->hasRole('teacher')) {
@@ -253,16 +253,16 @@ class UserManagementController extends Controller
             }
         }
 
-        // Update permissions
+        // Update permissions (resolve Permission models by ID)
         if ($request->filled('permissions')) {
-            $user->syncPermissions($request->permissions);
+            $permissionsToSync = Permission::whereIn('id', $request->permissions)->where('guard_name', 'web')->get();
+            $user->syncPermissions($permissionsToSync);
         } else {
             $user->syncPermissions([]);
         }
 
         // Log the update
-        AuditService::log($user->school_id, auth()->id(), 'update', 'user', $user->id, 
-            "User updated: {$user->name}", request()->ip(), request()->userAgent(), 'user-management');
+        AuditService::log('update', $user, "User updated: {$user->name}", 'user-management');
 
         return redirect()->route('admin.user-management.index')
             ->with('success', 'User updated successfully.');
@@ -287,8 +287,7 @@ class UserManagementController extends Controller
         $user->delete();
 
         // Log the deletion
-        AuditService::log($user->school_id, auth()->id(), 'delete', 'user', $user->id, 
-            "User deleted: {$userName}", request()->ip(), request()->userAgent(), 'user-management');
+        AuditService::log('delete', $user, "User deleted: {$userName}", 'user-management');
 
         return redirect()->route('admin.user-management.index')
             ->with('success', 'User deleted successfully.');
@@ -307,8 +306,7 @@ class UserManagementController extends Controller
         ]);
 
         // Log the password reset
-        AuditService::log($user->school_id, auth()->id(), 'update', 'user', $user->id, 
-            "Password reset for: {$user->name}", request()->ip(), request()->userAgent(), 'user-management');
+        AuditService::log('update', $user, "Password reset for: {$user->name}", 'user-management');
 
         return redirect()->route('admin.user-management.show', $user)
             ->with('success', 'Password reset successfully.');
@@ -328,8 +326,7 @@ class UserManagementController extends Controller
         $status = $user->is_active ? 'activated' : 'deactivated';
 
         // Log the status change
-        AuditService::log($user->school_id, auth()->id(), 'update', 'user', $user->id, 
-            "User {$status}: {$user->name}", request()->ip(), request()->userAgent(), 'user-management');
+        AuditService::log('update', $user, "User {$status}: {$user->name}", 'user-management');
 
         return redirect()->route('admin.user-management.index')
             ->with('success', "User {$status} successfully.");
