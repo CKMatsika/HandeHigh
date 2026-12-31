@@ -116,7 +116,7 @@
         @endif
 
         {{-- Form & Stream Selector Bar --}}
-        <form method="GET" action="{{ route('admin.student-reconciliation.hardcopy') }}" class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 flex flex-wrap items-end gap-3">
+        <form method="GET" action="{{ route('admin.student-reconciliation.hardcopy') }}" id="hardcopyFilterForm" class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 flex flex-wrap items-end gap-3">
             <input type="hidden" name="view" value="{{ $viewMode === 'holding' ? 'all' : $viewMode }}">
             <div>
                 <label class="block text-[11px] font-medium text-slate-400 mb-1">Academic Year</label>
@@ -128,7 +128,7 @@
             </div>
             <div>
                 <label class="block text-[11px] font-medium text-slate-400 mb-1">Grade / Form</label>
-                <select name="grade" onchange="this.form.submit()" class="rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
+                <select name="grade" id="filterGradeSelect" onchange="onFilterGradeChange(this)" class="rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
                     @foreach($grades as $g)
                         <option value="{{ $g }}" @selected($selectedGrade === $g)>{{ $g }}</option>
                     @endforeach
@@ -136,7 +136,7 @@
             </div>
             <div>
                 <label class="block text-[11px] font-medium text-slate-400 mb-1">Stream / Major</label>
-                <select name="stream" class="rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
+                <select name="stream" id="filterStreamSelect" class="rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100">
                     <option value="">All Streams in {{ $selectedGrade }}</option>
                     @foreach($streamOptions as $st)
                         <option value="{{ $st }}" @selected($selectedStream === $st)>{{ $st }}</option>
@@ -709,6 +709,30 @@
             });
         }
 
+        function syncFilterStreams(grade, preserveSelected) {
+            var streamSel = document.getElementById('filterStreamSelect');
+            if (!streamSel) return;
+            var currentVal = preserveSelected ? streamSel.value : '';
+            var isALevel = grade === 'Lower 6' || grade === 'Upper 6';
+            var list = isALevel ? HC_ALL_STREAMS.a_level : HC_ALL_STREAMS.o_level;
+            var html = '<option value="">All Streams in ' + escHtml(grade) + '</option>';
+            list.forEach(function(s) {
+                var selAttr = (currentVal === s) ? ' selected' : '';
+                html += '<option value="' + escHtml(s) + '"' + selAttr + '>' + escHtml(s) + '</option>';
+            });
+            streamSel.innerHTML = html;
+            if (!preserveSelected || list.indexOf(currentVal) === -1) {
+                streamSel.value = '';
+            }
+        }
+
+        function onFilterGradeChange(gradeSelect) {
+            syncFilterStreams(gradeSelect.value, false);
+            if (gradeSelect.form) {
+                gradeSelect.form.submit();
+            }
+        }
+
         function syncHoldingStreams(gradeSelect) {
             var form = gradeSelect.closest('form');
             var streamSelect = form ? form.querySelector('.holding-stream-select') : null;
@@ -744,6 +768,9 @@
         }
 
         document.addEventListener('DOMContentLoaded', function() {
+            var fg = document.getElementById('filterGradeSelect');
+            if (fg) syncFilterStreams(fg.value, true);
+
             // Instant Reconciled checkbox auto-save
             document.querySelectorAll('.reconcile-tick-cb').forEach(function(cb) {
                 cb.addEventListener('change', function() {
