@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\GoodsReceivedVoucher;
 use App\Models\InventoryItem;
@@ -11,16 +12,21 @@ use App\Models\ProcurementRequisition;
 use App\Models\ProcurementRequisitionReview;
 use App\Models\PurchaseOrder;
 use App\Models\School;
+use App\Models\User;
 use App\Models\Vendor;
+use App\Notifications\ProcurementRequisitionReviewedNotification;
+use App\Notifications\ProcurementRequisitionSubmittedNotification;
 use App\Services\InventoryReceivingService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class ProcurementController extends Controller
 {
-    public function dashboard()
+    public function dashboard(Request $request)
     {
         $school = $this->school();
         $user = auth()->user();
@@ -29,11 +35,18 @@ class ProcurementController extends Controller
             || $user->can('procurement.grv.view')
             || $user->can('procurement.supplier-invoices.view');
 
+        $statusFilter = trim((string) $request->query('status', ''));
+        if (! in_array($statusFilter, ['draft', 'submitted', 'approved', 'rejected'], true)) {
+            $statusFilter = '';
+        }
+
         $requisitions = ProcurementRequisition::where('school_id', $school->id)
             ->when(! $canViewAll, fn ($query) => $query->where('requested_by', $user->id))
+            ->when($statusFilter !== '', fn ($query) => $query->where('status', $statusFilter))
             ->with(['requester', 'department', 'items.item', 'purchaseOrder'])
             ->latest()
-            ->paginate(15, ['*'], 'requisitions_page');
+            ->paginate(15, ['*'], 'requisitions_page')
+            ->withQueryString();
 
         $purchaseOrders = PurchaseOrder::where('school_id', $school->id)
             ->when(! $canViewAll, fn ($query) => $query->whereHas('requisition', fn ($q) => $q->where('requested_by', $user->id)))
@@ -55,7 +68,7 @@ class ProcurementController extends Controller
             'issued_orders' => (clone $purchaseOrderStats)->where('status', 'issued')->count(),
         ];
 
-        return view('admin.procurement.dashboard', compact('school', 'requisitions', 'purchaseOrders', 'stats'));
+        return view('admin.procurement.dashboard', compact('school', 'requisitions', 'purchaseOrders', 'stats', 'statusFilter'));
     }
 
     public function createRequisition()
@@ -134,9 +147,40 @@ class ProcurementController extends Controller
                 'status' => 'submitted',
                 'submitted_at' => now(),
             ]);
+
+            AuditLog::create([
+                'school_id' => $lockedRequisition->school_id,
+                'user_id' => auth()->id(),
+                'action' => 'procurement_requisition_submitted',
+                'module' => 'procurement',
+                'model_type' => ProcurementRequisition::class,
+                'model_id' => $lockedRequisition->id,
+                'description' => "Submitted procurement requisition {$lockedRequisition->requisition_number} for superior authorization.",
+                'ip_address' => request()->ip(),
+                'user_agent' => request()->userAgent(),
+            ]);
         });
 
-        return back()->with('success', 'Requisition submitted for approval.');
+        // Notify authorized superiors (Super-Admin, Headmaster, Deputy Head, Bursar, School Admin) excluding requester
+        try {
+            $requisition->refresh()->loadMissing(['requester', 'department']);
+            $approvers = User::where('id', '!=', $requisition->requested_by)
+                ->where(function ($q) use ($requisition) {
+                    $q->where('school_id', $requisition->school_id)
+                        ->orWhereHas('roles', fn ($rq) => $rq->where('name', 'super-admin'));
+                })
+                ->get()
+                ->filter(fn (User $u) => ($u->is_active ?? true) && $u->can('procurement.approve'));
+
+            if ($approvers->isNotEmpty()) {
+                Notification::send($approvers, new ProcurementRequisitionSubmittedNotification($requisition));
+            }
+            Cache::increment('procurement_pending_ver:' . $requisition->school_id);
+        } catch (\Throwable $e) {
+            // Never block requisition submission if notification dispatch fails
+        }
+
+        return back()->with('success', 'Requisition submitted for approval. Authorized superiors have been notified.');
     }
 
     public function reviewRequisition(Request $request, ProcurementRequisition $requisition)
@@ -163,7 +207,34 @@ class ProcurementController extends Controller
                 'comments' => $validated['comments'] ?? null,
                 'reviewed_at' => now(),
             ]);
+
+            AuditLog::create([
+                'school_id' => $lockedRequisition->school_id,
+                'user_id' => auth()->id(),
+                'action' => 'procurement_requisition_' . $validated['decision'],
+                'module' => 'procurement',
+                'model_type' => ProcurementRequisition::class,
+                'model_id' => $lockedRequisition->id,
+                'description' => ucfirst($validated['decision']) . " procurement requisition {$lockedRequisition->requisition_number}." . (! empty($validated['comments']) ? " Note: {$validated['comments']}" : ''),
+                'ip_address' => request()->ip(),
+                'user_agent' => request()->userAgent(),
+            ]);
         });
+
+        try {
+            $requisition->refresh()->loadMissing('requester');
+            if ($requisition->requester) {
+                $requisition->requester->notify(new ProcurementRequisitionReviewedNotification(
+                    $requisition,
+                    $validated['decision'],
+                    (string) (auth()->user()?->name ?? 'Approver'),
+                    $validated['comments'] ?? null,
+                ));
+            }
+            Cache::increment('procurement_pending_ver:' . $requisition->school_id);
+        } catch (\Throwable $e) {
+            // Never block approval response if notification dispatch fails
+        }
 
         return back()->with('success', 'Requisition '.$validated['decision'].'.');
     }

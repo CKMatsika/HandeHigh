@@ -1017,6 +1017,23 @@
                             </div>
                         @endif
 
+                        @if($user && $user->can('procurement.approve') && ! request()->routeIs('admin.procurement.*'))
+                            @php($pendingProcSchoolId = $user->school_id ?: ($user->hasRole('super-admin') ? \App\Models\School::query()->value('id') : null))
+                            @php($pendingProcVer = $pendingProcSchoolId ? (int) \Illuminate\Support\Facades\Cache::get('procurement_pending_ver:' . $pendingProcSchoolId, 1) : 0)
+                            @php($pendingProcApprovals = $pendingProcSchoolId ? \Illuminate\Support\Facades\Cache::remember("procurement_pending_count:{$pendingProcSchoolId}:{$user->id}:{$pendingProcVer}", 60, fn () => \App\Models\ProcurementRequisition::where('school_id', $pendingProcSchoolId)->where('status', 'submitted')->where('requested_by', '!=', $user->id)->count()) : 0)
+                            @if($pendingProcApprovals > 0)
+                                <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-950/35 px-4 py-2.5 text-xs text-amber-200">
+                                    <div class="flex items-center gap-2">
+                                        <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[11px] font-bold text-slate-950">{{ $pendingProcApprovals }}</span>
+                                        <span><strong>{{ $pendingProcApprovals }}</strong> procurement requisition{{ $pendingProcApprovals === 1 ? '' : 's' }} awaiting your authorization.</span>
+                                    </div>
+                                    <a href="{{ route('admin.procurement.index', ['status' => 'submitted']) }}" class="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition">
+                                        Review &amp; Approve →
+                                    </a>
+                                </div>
+                            @endif
+                        @endif
+
                         @yield('content')
                     </div>
                 </main>

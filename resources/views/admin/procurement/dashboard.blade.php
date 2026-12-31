@@ -24,11 +24,12 @@
 
     {{-- Stats Cards --}}
     <div class="grid grid-cols-2 gap-4 xl:grid-cols-6">
-        <div class="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+        <a href="{{ route('admin.procurement.index', ['status' => ($statusFilter ?? '') === 'submitted' ? null : 'submitted']) }}"
+           class="rounded-2xl border {{ ($statusFilter ?? '') === 'submitted' ? 'border-amber-500 bg-amber-950/30' : 'border-slate-800 bg-slate-900/80 hover:border-amber-500/60' }} p-5 transition block">
             <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Requisitions Pending</p>
             <p class="mt-2 text-2xl font-bold text-amber-300">{{ number_format($stats['awaiting_review']) }}</p>
-            <p class="mt-1 text-[11px] text-slate-500">Awaiting review</p>
-        </div>
+            <p class="mt-1 text-[11px] text-amber-300/80">{{ ($statusFilter ?? '') === 'submitted' ? 'Showing pending · click to show all' : 'Click to filter pending review →' }}</p>
+        </a>
         <div class="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
             <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Approved Requisitions</p>
             <p class="mt-2 text-2xl font-bold text-emerald-400">{{ number_format($stats['approved']) }}</p>
@@ -58,12 +59,22 @@
 
     {{-- Requisitions Table --}}
     <section class="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80">
-        <div class="border-b border-slate-800 px-5 py-4 flex items-center justify-between">
+        <div class="border-b border-slate-800 px-5 py-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-                <h2 class="font-semibold text-slate-100">Department Requisitions</h2>
+                <h2 class="font-semibold text-slate-100">
+                    Department Requisitions
+                    @if(! empty($statusFilter))
+                        <span class="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 capitalize">Filtered: {{ $statusFilter }}</span>
+                    @endif
+                </h2>
                 <p class="text-xs text-slate-400">Internal supply and expenditure requests</p>
             </div>
-            <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">{{ $requisitions->total() }} total</span>
+            <div class="flex items-center gap-2">
+                @if(! empty($statusFilter))
+                    <a href="{{ route('admin.procurement.index') }}" class="text-xs text-indigo-300 hover:underline">Show all</a>
+                @endif
+                <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">{{ $requisitions->total() }} total</span>
+            </div>
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
@@ -103,6 +114,14 @@
                             </td>
                             <td class="px-5 py-3 text-right">
                                 <div class="flex items-center justify-end gap-2">
+                                    @can('procurement.approve')
+                                        @if($requisition->status === 'submitted' && (int) $requisition->requested_by !== (int) auth()->id())
+                                            <a href="{{ route('admin.procurement.requisitions.show', $requisition) }}"
+                                               class="rounded bg-amber-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition">
+                                                Review &amp; Approve
+                                            </a>
+                                        @endif
+                                    @endcan
                                     @if($requisition->status === 'approved' && !$requisition->purchaseOrder)
                                         <a href="{{ route('admin.procurement.rfq.create') }}?requisition_id={{ $requisition->id }}" class="rounded bg-indigo-600/80 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-600" title="Invite competitive supplier quotes">
                                             Issue RFQ
