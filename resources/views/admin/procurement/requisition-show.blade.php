@@ -8,17 +8,24 @@
             <h1 class="mt-2 text-2xl font-bold text-slate-50">Requisition {{ $requisition->requisition_number }}</h1>
             <p class="mt-1 text-sm text-slate-400">{{ str_replace('_', ' ', ucfirst($requisition->status)) }} · Requested by {{ $requisition->requester->name }}</p>
         </div>
-        @if(in_array($requisition->status, ['draft', 'rejected'], true) && (int) $requisition->requested_by === (int) auth()->id())
-            <form method="POST" action="{{ route('admin.procurement.requisitions.submit', $requisition) }}">
-                @csrf
-                <button class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500">Submit for approval</button>
-            </form>
-        @endif
-        @can('procurement.purchase-orders.create')
-            @if($requisition->status === 'approved' && !$requisition->purchaseOrder)
-                <a href="{{ route('admin.procurement.purchase-orders.create', $requisition) }}" class="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500">Create purchase order</a>
+        <div class="flex flex-wrap items-center gap-2">
+            @if(in_array($requisition->status, ['draft', 'returned', 'rejected'], true) && (int) $requisition->requested_by === (int) auth()->id())
+                <a href="{{ route('admin.procurement.requisitions.edit', $requisition) }}" class="rounded-lg border border-indigo-500/50 bg-indigo-600/20 px-4 py-2.5 text-sm font-semibold text-indigo-200 hover:bg-indigo-600/35">
+                    Edit &amp; Revise
+                </a>
+                <form method="POST" action="{{ route('admin.procurement.requisitions.submit', $requisition) }}">
+                    @csrf
+                    <button class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500">
+                        {{ $requisition->status === 'returned' ? 'Resubmit for approval' : 'Submit for approval' }}
+                    </button>
+                </form>
             @endif
-        @endcan
+            @can('procurement.purchase-orders.create')
+                @if($requisition->status === 'approved' && !$requisition->purchaseOrder)
+                    <a href="{{ route('admin.procurement.purchase-orders.create', $requisition) }}" class="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500">Create purchase order</a>
+                @endif
+            @endcan
+        </div>
     </div>
 
     @if(session('success'))
@@ -31,17 +38,25 @@
     @if($requisition->status === 'submitted')
         <div class="rounded-xl border border-indigo-500/40 bg-indigo-950/35 px-4 py-3 text-xs text-indigo-200 flex flex-wrap items-center justify-between gap-2">
             <div>
-                <strong>Sent for Superior Authorization:</strong> This requisition is now highlighted on the <strong>Headmaster Dashboard</strong> and <strong>Procurement Hub</strong> for review by authorized superiors (Headmaster, Deputy Headmaster, Bursar, or another Super-Admin). You will receive a live bell notification as soon as it is approved or rejected.
+                <strong>Sent for Superior Authorization:</strong> This requisition is now highlighted on the <strong>Headmaster Dashboard</strong>, <strong>Deputy Headmaster Dashboard</strong>, and <strong>Procurement Hub</strong> for review. You will receive a live bell notification as soon as a decision is made.
             </div>
             <span class="rounded-full bg-amber-500/20 border border-amber-500/40 px-2.5 py-0.5 font-semibold text-amber-300 shrink-0">Pending Approval</span>
         </div>
     @elseif($requisition->status === 'approved')
         <div class="rounded-xl border border-emerald-500/40 bg-emerald-950/35 px-4 py-3 text-xs text-emerald-200">
-            <strong>Authorized &amp; Approved:</strong> This requisition has been approved and is ready for RFQ or Purchase Order creation.
+            <strong>Approved → Routed to Procurement Chair (Deputy Headmaster):</strong> This requisition has been authorized and now appears in the Deputy Headmaster's Procurement Chair queue for RFQ or Purchase Order execution.
         </div>
-    @elseif($requisition->status === 'rejected')
+    @elseif($requisition->status === 'on_hold')
+        <div class="rounded-xl border border-amber-500/40 bg-amber-950/35 px-4 py-3 text-xs text-amber-200">
+            <strong>On Hold:</strong> This requisition has been temporarily paused by an approver. See the note in Approval history below. Superiors may resume and approve, send back, or decline it anytime.
+        </div>
+    @elseif($requisition->status === 'returned')
+        <div class="rounded-xl border border-sky-500/40 bg-sky-950/35 px-4 py-3 text-xs text-sky-200">
+            <strong>Sent Back for Review (Action Required):</strong> Please review the comments in Approval history below, click <strong>Edit &amp; Revise</strong> above to make the requested changes, and resubmit for approval.
+        </div>
+    @elseif(in_array($requisition->status, ['declined', 'rejected'], true))
         <div class="rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 text-xs text-rose-200">
-            <strong>Returned / Rejected:</strong> Review the comments in Approval history below. You may revise and resubmit if needed.
+            <strong>Declined:</strong> This requisition was declined. Review the reason recorded in Approval history below.
         </div>
     @endif
 
@@ -72,16 +87,28 @@
     </section>
 
     @can('procurement.approve')
-        @if($requisition->status === 'submitted' && (int) $requisition->requested_by !== (int) auth()->id())
+        @if(in_array($requisition->status, ['submitted', 'on_hold'], true) && (int) $requisition->requested_by !== (int) auth()->id())
             <section class="rounded-2xl border border-amber-700/50 bg-amber-950/20 p-5">
-                <h2 class="font-semibold text-amber-100">Approval decision</h2>
-                <p class="mt-1 text-sm text-slate-400">No monetary threshold is applied in this initial workflow. A permitted approver must review the request.</p>
+                <h2 class="font-semibold text-amber-100">Superior Authorization Decision</h2>
+                <p class="mt-1 text-xs text-slate-400">
+                    <strong>Approve</strong> forwards to the Procurement Chair (Deputy Headmaster). <strong>On Hold</strong>, <strong>Send Back for Review</strong>, or <strong>Decline</strong> notifies the creator with your comments (comment required for non-approval actions).
+                </p>
                 <form method="POST" action="{{ route('admin.procurement.requisitions.review', $requisition) }}" class="mt-4 space-y-3">
                     @csrf
-                    <textarea name="comments" rows="2" maxlength="2000" placeholder="Approval or rejection comments" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"></textarea>
-                    <div class="flex flex-wrap gap-3">
-                        <button name="decision" value="approved" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500">Approve requisition</button>
-                        <button name="decision" value="rejected" class="rounded-lg border border-rose-700 px-4 py-2 text-sm font-semibold text-rose-200 hover:bg-rose-950">Reject requisition</button>
+                    <textarea name="comments" rows="2" maxlength="2000" placeholder="Enter approval notes, hold reason, revision instructions, or decline reason…" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">{{ old('comments') }}</textarea>
+                    <div class="flex flex-wrap gap-2.5">
+                        <button name="decision" value="approved" class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition">
+                            ✓ Approve (→ Procurement Chair)
+                        </button>
+                        <button name="decision" value="on_hold" class="rounded-lg border border-amber-500/60 bg-amber-500/20 px-4 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/35 transition">
+                            ⏸ Put On Hold
+                        </button>
+                        <button name="decision" value="returned" class="rounded-lg border border-sky-500/60 bg-sky-500/20 px-4 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/35 transition">
+                            ↩ Send Back for Review
+                        </button>
+                        <button name="decision" value="declined" class="rounded-lg border border-rose-700 bg-rose-950/50 px-4 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-900/70 transition">
+                            ✕ Decline
+                        </button>
                     </div>
                 </form>
             </section>

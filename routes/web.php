@@ -1159,6 +1159,10 @@ Route::middleware(['auth'])->group(function () {
             ->name('procurement.requisitions.store')->middleware('permission:procurement.requisitions.create');
         Route::get('procurement/requisitions/{requisition}', [\App\Http\Controllers\Admin\ProcurementController::class, 'showRequisition'])
             ->name('procurement.requisitions.show')->middleware('permission:procurement.requisitions.create|procurement.view|procurement.approve');
+        Route::get('procurement/requisitions/{requisition}/edit', [\App\Http\Controllers\Admin\ProcurementController::class, 'editRequisition'])
+            ->name('procurement.requisitions.edit')->middleware('permission:procurement.requisitions.create');
+        Route::put('procurement/requisitions/{requisition}', [\App\Http\Controllers\Admin\ProcurementController::class, 'updateRequisition'])
+            ->name('procurement.requisitions.update')->middleware('permission:procurement.requisitions.create');
         Route::post('procurement/requisitions/{requisition}/submit', [\App\Http\Controllers\Admin\ProcurementController::class, 'submitRequisition'])
             ->name('procurement.requisitions.submit')->middleware('permission:procurement.requisitions.create');
         Route::post('procurement/requisitions/{requisition}/review', [\App\Http\Controllers\Admin\ProcurementController::class, 'reviewRequisition'])

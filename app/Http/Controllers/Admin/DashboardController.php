@@ -31,7 +31,7 @@ class DashboardController extends Controller
         $pendingRequisitions = \App\Models\ProcurementRequisition::with(['requester', 'department'])
             ->withCount('items')
             ->where('school_id', $school->id)
-            ->where('status', 'submitted')
+            ->whereIn('status', ['submitted', 'on_hold'])
             ->latest('submitted_at')
             ->limit(10)
             ->get();
@@ -45,7 +45,7 @@ class DashboardController extends Controller
             'pending_enrollments' => $school->enrollments()->where('status', 'pending')->count(),
             'today_attendance' => $school->attendances()->whereDate('attendance_date', now()->toDateString())->count(),
             'total_fees_collected' => $school->payments()->sum('amount'),
-            'pending_procurement' => \App\Models\ProcurementRequisition::where('school_id', $school->id)->where('status', 'submitted')->count(),
+            'pending_procurement' => \App\Models\ProcurementRequisition::where('school_id', $school->id)->whereIn('status', ['submitted', 'on_hold'])->count(),
             'projects' => [
                 'active' => $projects->whereIn('status', ['active', 'in_progress', 'approved'])->count(),
                 'pending' => $projects->where('status', 'pending')->count(),
@@ -145,6 +145,23 @@ class DashboardController extends Controller
             ->limit(5)
             ->get();
 
+        $approvedChairRequisitions = \App\Models\ProcurementRequisition::with(['requester', 'department'])
+            ->withCount('items')
+            ->where('school_id', $school->id)
+            ->where('status', 'approved')
+            ->whereDoesntHave('purchaseOrder')
+            ->latest('updated_at')
+            ->limit(10)
+            ->get();
+
+        $pendingApprovalRequisitions = \App\Models\ProcurementRequisition::with(['requester', 'department'])
+            ->withCount('items')
+            ->where('school_id', $school->id)
+            ->whereIn('status', ['submitted', 'on_hold'])
+            ->latest('submitted_at')
+            ->limit(10)
+            ->get();
+
         $reportService = app(\App\Services\LeadershipDashboardReportService::class);
         $enrollmentReport = $reportService->getEnrollmentReport($school);
         $teachersReport = $reportService->getTeachersReport($school);
@@ -155,6 +172,8 @@ class DashboardController extends Controller
             'stats',
             'schemesStats',
             'recentSubmittedSchemes',
+            'approvedChairRequisitions',
+            'pendingApprovalRequisitions',
             'enrollmentReport',
             'teachersReport',
             'employeesReport',

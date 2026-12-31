@@ -37,13 +37,20 @@ class ProcurementController extends Controller
             || $user->can('procurement.supplier-invoices.view');
 
         $statusFilter = trim((string) $request->query('status', ''));
-        if (! in_array($statusFilter, ['draft', 'submitted', 'approved', 'rejected'], true)) {
+        if (! in_array($statusFilter, ['draft', 'submitted', 'approved', 'on_hold', 'returned', 'declined', 'rejected'], true)) {
             $statusFilter = '';
         }
+        $mineOnly = $request->boolean('mine');
 
         $requisitions = ProcurementRequisition::where('school_id', $school->id)
-            ->when(! $canViewAll, fn ($query) => $query->where('requested_by', $user->id))
-            ->when($statusFilter !== '', fn ($query) => $query->where('status', $statusFilter))
+            ->when(! $canViewAll || $mineOnly, fn ($query) => $query->where('requested_by', $user->id))
+            ->when($statusFilter !== '', function ($query) use ($statusFilter) {
+                if ($statusFilter === 'declined') {
+                    $query->whereIn('status', ['declined', 'rejected']);
+                } else {
+                    $query->where('status', $statusFilter);
+                }
+            })
             ->with(['requester', 'department', 'items.item', 'purchaseOrder'])
             ->latest()
             ->paginate(15, ['*'], 'requisitions_page')
@@ -61,15 +68,16 @@ class ProcurementController extends Controller
         $purchaseOrderStats = PurchaseOrder::where('school_id', $school->id)
             ->when(! $canViewAll, fn ($query) => $query->whereHas('requisition', fn ($q) => $q->where('requested_by', $user->id)));
         $stats = [
-            'awaiting_review' => (clone $requisitionStats)->where('status', 'submitted')->count(),
+            'awaiting_review' => (clone $requisitionStats)->whereIn('status', ['submitted', 'on_hold'])->count(),
             'approved' => (clone $requisitionStats)->where('status', 'approved')->count(),
+            'my_requisitions' => ProcurementRequisition::where('school_id', $school->id)->where('requested_by', $user->id)->count(),
             'open_rfqs' => \App\Models\ProcurementRfq::where('school_id', $school->id)->whereIn('status', ['published', 'draft'])->count(),
             'pending_comparisons' => \App\Models\ProcurementComparison::where('school_id', $school->id)->where('status', 'submitted')->count(),
             'draft_orders' => (clone $purchaseOrderStats)->where('status', 'draft')->count(),
             'issued_orders' => (clone $purchaseOrderStats)->where('status', 'issued')->count(),
         ];
 
-        return view('admin.procurement.dashboard', compact('school', 'requisitions', 'purchaseOrders', 'stats', 'statusFilter'));
+        return view('admin.procurement.dashboard', compact('school', 'requisitions', 'purchaseOrders', 'stats', 'statusFilter', 'mineOnly'));
     }
 
     public function createRequisition()
@@ -231,6 +239,61 @@ class ProcurementController extends Controller
             ->with('success', 'Requisition saved as draft.');
     }
 
+    public function editRequisition(ProcurementRequisition $requisition)
+    {
+        $this->authorizeRequisition($requisition);
+        abort_unless((int) $requisition->requested_by === (int) auth()->id(), 403);
+        abort_unless(in_array($requisition->status, ['draft', 'returned', 'rejected'], true), 409, 'Only draft or returned requisitions can be edited.');
+
+        $school = $this->school();
+        $requisition->load('items');
+
+        return view('admin.procurement.requisition-form', [
+            'requisition' => $requisition,
+            'items' => InventoryItem::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get(),
+            'categories' => InventoryCategory::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get(),
+            'departments' => Department::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get(),
+            'warehouses' => InventoryWarehouse::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get(),
+        ]);
+    }
+
+    public function updateRequisition(Request $request, ProcurementRequisition $requisition)
+    {
+        $this->authorizeRequisition($requisition);
+        abort_unless((int) $requisition->requested_by === (int) auth()->id(), 403);
+        abort_unless(in_array($requisition->status, ['draft', 'returned', 'rejected'], true), 409, 'Only draft or returned requisitions can be edited.');
+
+        $school = $this->school();
+        $request->merge([
+            'items' => collect($request->input('items', []))
+                ->filter(fn ($line) => is_array($line) && (filled($line['inventory_item_id'] ?? null) || filled($line['quantity'] ?? null)))
+                ->values()
+                ->all(),
+        ]);
+        $validated = $this->validateRequisition($request, $school);
+
+        DB::transaction(function () use ($requisition, $validated) {
+            $requisition->update([
+                'department_id' => $validated['department_id'] ?? null,
+                'delivery_warehouse_id' => $validated['delivery_warehouse_id'] ?? null,
+                'needed_by' => $validated['needed_by'] ?? null,
+                'purpose' => $validated['purpose'],
+            ]);
+
+            $requisition->items()->delete();
+            foreach ($validated['items'] as $line) {
+                $requisition->items()->create($line);
+            }
+        });
+
+        if ($request->boolean('resubmit')) {
+            return $this->submitRequisition($requisition);
+        }
+
+        return redirect()->route('admin.procurement.requisitions.show', $requisition)
+            ->with('success', 'Requisition updated. Click "Submit for approval" when ready.');
+    }
+
     public function showRequisition(ProcurementRequisition $requisition)
     {
         $this->authorizeRequisition($requisition);
@@ -255,7 +318,7 @@ class ProcurementController extends Controller
         DB::transaction(function () use ($requisition) {
             $lockedRequisition = ProcurementRequisition::whereKey($requisition->id)->lockForUpdate()->firstOrFail();
             abort_unless((int) $lockedRequisition->requested_by === (int) auth()->id(), 403);
-            abort_unless(in_array($lockedRequisition->status, ['draft', 'rejected'], true), 409);
+            abort_unless(in_array($lockedRequisition->status, ['draft', 'returned', 'rejected'], true), 409);
             abort_if($lockedRequisition->items()->count() === 0, 422, 'A requisition must have at least one item.');
 
             $lockedRequisition->update([
@@ -302,17 +365,22 @@ class ProcurementController extends Controller
     {
         abort_unless($request->user()->can('procurement.approve'), 403);
         $this->assertSchoolRecord($requisition);
-        abort_unless($requisition->status === 'submitted', 409);
+        abort_unless(in_array($requisition->status, ['submitted', 'on_hold'], true), 409);
         abort_if((int) $requisition->requested_by === (int) auth()->id(), 403, 'Requesters cannot approve their own requisitions.');
 
         $validated = $request->validate([
-            'decision' => ['required', Rule::in(['approved', 'rejected'])],
+            'decision' => ['required', Rule::in(['approved', 'declined', 'on_hold', 'returned'])],
             'comments' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        // Require comments when declining, placing on hold, or sending back for review so creator gets clear guidance
+        if (in_array($validated['decision'], ['declined', 'on_hold', 'returned'], true) && blank($validated['comments'] ?? '')) {
+            return back()->withErrors(['comments' => 'Please enter a brief note/reason so the requester knows what action to take.'])->withInput();
+        }
+
         DB::transaction(function () use ($requisition, $validated) {
             $lockedRequisition = ProcurementRequisition::whereKey($requisition->id)->lockForUpdate()->firstOrFail();
-            abort_unless($lockedRequisition->status === 'submitted', 409);
+            abort_unless(in_array($lockedRequisition->status, ['submitted', 'on_hold'], true), 409);
             abort_if((int) $lockedRequisition->requested_by === (int) auth()->id(), 403);
             $lockedRequisition->update(['status' => $validated['decision']]);
             ProcurementRequisitionReview::create([
@@ -330,7 +398,7 @@ class ProcurementController extends Controller
                 'module' => 'procurement',
                 'model_type' => ProcurementRequisition::class,
                 'model_id' => $lockedRequisition->id,
-                'description' => ucfirst($validated['decision']) . " procurement requisition {$lockedRequisition->requisition_number}." . (! empty($validated['comments']) ? " Note: {$validated['comments']}" : ''),
+                'description' => str_replace('_', ' ', ucfirst($validated['decision'])) . " procurement requisition {$lockedRequisition->requisition_number}." . (! empty($validated['comments']) ? " Note: {$validated['comments']}" : ''),
                 'ip_address' => request()->ip(),
                 'user_agent' => request()->userAgent(),
             ]);
@@ -338,20 +406,50 @@ class ProcurementController extends Controller
 
         try {
             $requisition->refresh()->loadMissing('requester');
+            $reviewerName = (string) (auth()->user()?->name ?? 'Approver');
+
+            // 1. Always notify the creator with live status feedback
             if ($requisition->requester) {
                 $requisition->requester->notify(new ProcurementRequisitionReviewedNotification(
                     $requisition,
                     $validated['decision'],
-                    (string) (auth()->user()?->name ?? 'Approver'),
+                    $reviewerName,
                     $validated['comments'] ?? null,
+                    false,
                 ));
             }
+
+            // 2. When Approved, route & notify the Procurement Chair (Deputy Headmaster)
+            if ($validated['decision'] === 'approved') {
+                $chairs = User::where('school_id', $requisition->school_id)
+                    ->whereHas('roles', fn ($q) => $q->where('name', 'deputy-headmaster'))
+                    ->get()
+                    ->filter(fn (User $u) => ($u->is_active ?? true) && (int) $u->id !== (int) auth()->id());
+
+                if ($chairs->isNotEmpty()) {
+                    Notification::send($chairs, new ProcurementRequisitionReviewedNotification(
+                        $requisition,
+                        'approved',
+                        $reviewerName,
+                        $validated['comments'] ?? null,
+                        true,
+                    ));
+                }
+            }
+
             Cache::increment('procurement_pending_ver:' . $requisition->school_id);
         } catch (\Throwable $e) {
             // Never block approval response if notification dispatch fails
         }
 
-        return back()->with('success', 'Requisition '.$validated['decision'].'.');
+        $msg = match ($validated['decision']) {
+            'approved' => 'Requisition approved and forwarded to the Procurement Chair (Deputy Headmaster).',
+            'on_hold' => 'Requisition placed On Hold. The requester has been notified.',
+            'returned' => 'Requisition sent back for review. The requester has been notified to revise and resubmit.',
+            default => 'Requisition declined. The requester has been notified.',
+        };
+
+        return back()->with('success', $msg);
     }
 
     public function createPurchaseOrder(ProcurementRequisition $requisition)

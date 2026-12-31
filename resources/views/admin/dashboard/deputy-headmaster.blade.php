@@ -22,6 +22,18 @@
         <a href="#academic-overview-section" class="px-3.5 py-1.5 rounded-lg bg-indigo-600/30 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-600/50 font-semibold transition shrink-0 flex items-center gap-1.5">
             <span>🎓 Academic Overview</span>
         </a>
+        @if(isset($approvedChairRequisitions) && $approvedChairRequisitions->isNotEmpty())
+            <a href="#procurement-chair-section" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-200 border border-emerald-500/50 hover:bg-emerald-500/30 font-semibold transition shrink-0 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span>Procurement Chair Queue ({{ $approvedChairRequisitions->count() }})</span>
+            </a>
+        @endif
+        @if(isset($pendingApprovalRequisitions) && $pendingApprovalRequisitions->isNotEmpty())
+            <a href="#deputy-approvals-section" class="px-3.5 py-1.5 rounded-lg bg-amber-500/20 text-amber-200 border border-amber-500/50 hover:bg-amber-500/30 font-semibold transition shrink-0 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                <span>Pending Approvals ({{ $pendingApprovalRequisitions->count() }})</span>
+            </a>
+        @endif
         <a href="#enrollment-reports-section" class="px-3.5 py-1.5 rounded-lg bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-800 font-medium transition shrink-0 flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-blue-400"></span>
             <span>Enrollment by Class, Stream & Gender</span>
@@ -43,6 +55,74 @@
             <span>Projects & Curriculum</span>
         </a>
     </div>
+
+    @if(isset($approvedChairRequisitions) && $approvedChairRequisitions->isNotEmpty())
+        <!-- Procurement Chair (Deputy Head) Approved Queue -->
+        <section id="procurement-chair-section" class="rounded-2xl border-2 border-emerald-500/60 bg-emerald-950/25 p-5 shadow-lg space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500 text-slate-950 font-black text-sm shadow">
+                        {{ $approvedChairRequisitions->count() }}
+                    </span>
+                    <div>
+                        <h2 class="text-base font-bold text-emerald-200">Procurement Chair Queue — Approved Requisitions Ready for Action</h2>
+                        <p class="text-xs text-emerald-200/80">These requisitions have been authorized and routed to you as Procurement Chair to initiate RFQs or Purchase Orders.</p>
+                    </div>
+                </div>
+                <a href="{{ route('admin.procurement.index', ['status' => 'approved']) }}" class="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition">
+                    Open Procurement Hub →
+                </a>
+            </div>
+            <div class="space-y-2.5">
+                @foreach($approvedChairRequisitions as $req)
+                    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/90 px-4 py-3 text-xs">
+                        <div class="min-w-0 flex-1 space-y-0.5">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="font-mono font-bold text-emerald-300">{{ $req->requisition_number }}</span>
+                                <span class="text-slate-200 font-semibold">{{ $req->requester?->name ?? 'Staff' }}</span>
+                                <span class="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">{{ $req->department?->name ?? 'General' }}</span>
+                                <span class="text-[11px] text-slate-400">· {{ $req->items_count }} item{{ $req->items_count === 1 ? '' : 's' }} · Approved {{ $req->updated_at?->diffForHumans() }}</span>
+                            </div>
+                            <p class="text-[11px] text-slate-400 truncate">{{ \Illuminate\Support\Str::limit($req->purpose, 110) }}</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <a href="{{ route('admin.procurement.requisitions.show', $req) }}" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition">
+                                Open &amp; Action →
+                            </a>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </section>
+    @endif
+
+    @if(isset($pendingApprovalRequisitions) && $pendingApprovalRequisitions->isNotEmpty())
+        <!-- Pending Approvals Panel on Deputy Head Dashboard -->
+        <section id="deputy-approvals-section" class="rounded-2xl border border-amber-500/50 bg-amber-950/20 p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-bold text-amber-200">Requisitions Awaiting Authorization ({{ $pendingApprovalRequisitions->count() }})</h2>
+                    <p class="text-xs text-amber-200/80">Submitted or On Hold requisitions requiring superior review.</p>
+                </div>
+                <a href="{{ route('admin.procurement.index', ['status' => 'submitted']) }}" class="text-xs font-semibold text-amber-300 hover:underline">View All Pending →</a>
+            </div>
+            <div class="space-y-2">
+                @foreach($pendingApprovalRequisitions as $req)
+                    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/90 px-4 py-2.5 text-xs">
+                        <div class="min-w-0 flex-1">
+                            <span class="font-mono font-bold text-indigo-300">{{ $req->requisition_number }}</span>
+                            <span class="mx-1.5 text-slate-200 font-semibold">{{ $req->requester?->name ?? 'Staff' }}</span>
+                            <span class="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">{{ $req->status === 'on_hold' ? 'On Hold' : 'Pending Review' }}</span>
+                            <span class="ml-1.5 text-slate-400">{{ \Illuminate\Support\Str::limit($req->purpose, 75) }}</span>
+                        </div>
+                        <a href="{{ route('admin.procurement.requisitions.show', $req) }}" class="rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-amber-400 transition">
+                            Review →
+                        </a>
+                    </div>
+                @endforeach
+            </div>
+        </section>
+    @endif
 
     <!-- Academic Performance Overview -->
     <div id="academic-overview-section" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

@@ -59,21 +59,31 @@
 
     {{-- Requisitions Table --}}
     <section class="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80">
-        <div class="border-b border-slate-800 px-5 py-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-                <h2 class="font-semibold text-slate-100">
-                    Department Requisitions
-                    @if(! empty($statusFilter))
-                        <span class="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 capitalize">Filtered: {{ $statusFilter }}</span>
-                    @endif
-                </h2>
-                <p class="text-xs text-slate-400">Internal supply and expenditure requests</p>
+        <div class="border-b border-slate-800 px-5 py-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="font-semibold text-slate-100">
+                        Department Requisitions
+                        @if(! empty($mineOnly))
+                            <span class="ml-2 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-300">My Requisitions</span>
+                        @endif
+                        @if(! empty($statusFilter))
+                            <span class="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 capitalize">Status: {{ str_replace('_', ' ', $statusFilter) }}</span>
+                        @endif
+                    </h2>
+                    <p class="text-xs text-slate-400">Track every requisition you created and its live authorization status</p>
+                </div>
+                <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">{{ $requisitions->total() }} shown</span>
             </div>
-            <div class="flex items-center gap-2">
-                @if(! empty($statusFilter))
-                    <a href="{{ route('admin.procurement.index') }}" class="text-xs text-indigo-300 hover:underline">Show all</a>
-                @endif
-                <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">{{ $requisitions->total() }} total</span>
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <a href="{{ route('admin.procurement.index') }}" class="rounded-full px-3 py-1 font-medium transition {{ empty($statusFilter) && empty($mineOnly) ? 'bg-indigo-600 text-white' : 'border border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-700' }}">All</a>
+                <a href="{{ route('admin.procurement.index', ['mine' => 1]) }}" class="rounded-full px-3 py-1 font-medium transition {{ ! empty($mineOnly) && empty($statusFilter) ? 'bg-indigo-600 text-white' : 'border border-indigo-500/40 bg-indigo-950/40 text-indigo-200 hover:bg-indigo-900/50' }}">My Requisitions ({{ $stats['my_requisitions'] ?? 0 }})</a>
+                <a href="{{ route('admin.procurement.index', ['status' => 'submitted', 'mine' => ! empty($mineOnly) ? 1 : null]) }}" class="rounded-full px-3 py-1 font-medium transition {{ ($statusFilter ?? '') === 'submitted' ? 'bg-amber-500 text-slate-950 font-semibold' : 'border border-slate-700 bg-slate-800/70 text-amber-300 hover:bg-slate-700' }}">Pending Review</a>
+                <a href="{{ route('admin.procurement.index', ['status' => 'approved', 'mine' => ! empty($mineOnly) ? 1 : null]) }}" class="rounded-full px-3 py-1 font-medium transition {{ ($statusFilter ?? '') === 'approved' ? 'bg-emerald-600 text-white' : 'border border-slate-700 bg-slate-800/70 text-emerald-300 hover:bg-slate-700' }}">Approved</a>
+                <a href="{{ route('admin.procurement.index', ['status' => 'on_hold', 'mine' => ! empty($mineOnly) ? 1 : null]) }}" class="rounded-full px-3 py-1 font-medium transition {{ ($statusFilter ?? '') === 'on_hold' ? 'bg-amber-600 text-white' : 'border border-slate-700 bg-slate-800/70 text-amber-200 hover:bg-slate-700' }}">On Hold</a>
+                <a href="{{ route('admin.procurement.index', ['status' => 'returned', 'mine' => ! empty($mineOnly) ? 1 : null]) }}" class="rounded-full px-3 py-1 font-medium transition {{ ($statusFilter ?? '') === 'returned' ? 'bg-sky-600 text-white' : 'border border-slate-700 bg-slate-800/70 text-sky-300 hover:bg-slate-700' }}">Sent Back</a>
+                <a href="{{ route('admin.procurement.index', ['status' => 'declined', 'mine' => ! empty($mineOnly) ? 1 : null]) }}" class="rounded-full px-3 py-1 font-medium transition {{ ($statusFilter ?? '') === 'declined' ? 'bg-rose-600 text-white' : 'border border-slate-700 bg-slate-800/70 text-rose-300 hover:bg-slate-700' }}">Declined</a>
+                <a href="{{ route('admin.procurement.index', ['status' => 'draft', 'mine' => ! empty($mineOnly) ? 1 : null]) }}" class="rounded-full px-3 py-1 font-medium transition {{ ($statusFilter ?? '') === 'draft' ? 'bg-slate-600 text-white' : 'border border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-700' }}">Drafts</a>
             </div>
         </div>
         <div class="overflow-x-auto">
@@ -101,21 +111,29 @@
                             <td class="px-5 py-3">{{ $requisition->needed_by?->format('d M Y') ?? '-' }}</td>
                             <td class="px-5 py-3">
                                 @php
-                                    $reqBadge = match($requisition->status) {
-                                        'approved' => 'bg-emerald-950/60 text-emerald-400 border-emerald-800/60',
-                                        'submitted' => 'bg-amber-950/60 text-amber-400 border-amber-800/60',
-                                        'rejected' => 'bg-rose-950/60 text-rose-400 border-rose-800/60',
-                                        default => 'bg-slate-800 text-slate-300 border-slate-700',
+                                    [$reqBadge, $reqLabel] = match($requisition->status) {
+                                        'approved' => ['bg-emerald-950/60 text-emerald-400 border-emerald-800/60', 'Approved'],
+                                        'submitted' => ['bg-amber-950/60 text-amber-300 border-amber-800/60', 'Pending Review'],
+                                        'on_hold' => ['bg-amber-950/60 text-amber-200 border-amber-600/60', 'On Hold'],
+                                        'returned' => ['bg-sky-950/60 text-sky-300 border-sky-700/60', 'Sent Back'],
+                                        'declined', 'rejected' => ['bg-rose-950/60 text-rose-400 border-rose-800/60', 'Declined'],
+                                        default => ['bg-slate-800 text-slate-300 border-slate-700', 'Draft'],
                                     };
                                 @endphp
-                                <span class="rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize {{ $reqBadge }}">
-                                    {{ str_replace('_', ' ', $requisition->status) }}
+                                <span class="rounded-full border px-2.5 py-0.5 text-xs font-semibold {{ $reqBadge }}">
+                                    {{ $reqLabel }}
                                 </span>
                             </td>
                             <td class="px-5 py-3 text-right">
                                 <div class="flex items-center justify-end gap-2">
+                                    @if(in_array($requisition->status, ['draft', 'returned'], true) && (int) $requisition->requested_by === (int) auth()->id())
+                                        <a href="{{ route('admin.procurement.requisitions.edit', $requisition) }}"
+                                           class="rounded bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-500 transition">
+                                            {{ $requisition->status === 'returned' ? 'Revise & Resubmit' : 'Edit Draft' }}
+                                        </a>
+                                    @endif
                                     @can('procurement.approve')
-                                        @if($requisition->status === 'submitted' && (int) $requisition->requested_by !== (int) auth()->id())
+                                        @if(in_array($requisition->status, ['submitted', 'on_hold'], true) && (int) $requisition->requested_by !== (int) auth()->id())
                                             <a href="{{ route('admin.procurement.requisitions.show', $requisition) }}"
                                                class="rounded bg-amber-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition">
                                                 Review &amp; Approve
