@@ -117,6 +117,10 @@
                     </div>
                 </form>
             </section>
+        @elseif(in_array($requisition->status, ['submitted', 'on_hold'], true) && (int) $requisition->requested_by === (int) auth()->id())
+            <section class="rounded-2xl border border-slate-700/80 bg-slate-900/60 p-4 text-xs text-slate-300">
+                <strong class="text-slate-100">Segregation of Duties Active:</strong> Because you created this requisition, the 4 authorization buttons (<strong>Approve</strong>, <strong>Put On Hold</strong>, <strong>Send Back for Review</strong>, and <strong>Decline</strong>) are only displayed when another authorized superior (Headmaster, Deputy Headmaster, Bursar, or another Super-Admin) opens this requisition.
+            </section>
         @endif
     @endcan
 

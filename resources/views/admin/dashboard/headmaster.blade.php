@@ -83,7 +83,7 @@
                         <div class="shrink-0">
                             @if((int) $req->requested_by !== (int) auth()->id())
                                 <a href="{{ route('admin.procurement.requisitions.show', $req) }}" class="inline-flex items-center rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400 transition">
-                                    Review &amp; Approve →
+                                    Review &amp; Decide →
                                 </a>
                             @else
                                 <a href="{{ route('admin.procurement.requisitions.show', $req) }}" class="inline-flex items-center rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700 transition">
