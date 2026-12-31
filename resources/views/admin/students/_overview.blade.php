@@ -7,6 +7,7 @@
             <div class="flex justify-between"><span class="text-slate-400 text-sm">Full Name</span><span class="text-slate-100 text-sm">{{ $student->full_name }}</span></div>
             <div class="flex justify-between"><span class="text-slate-400 text-sm">Gender</span><span class="text-slate-100 text-sm">{{ $student->gender ? ucfirst($student->gender) : '—' }}</span></div>
             <div class="flex justify-between"><span class="text-slate-400 text-sm">Date of Birth</span><span class="text-slate-100 text-sm">{{ $student->date_of_birth ? $student->date_of_birth->format('d M Y') : '—' }}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400 text-sm">Birth Entry #</span><span class="text-slate-100 text-sm font-mono">{{ $student->birth_entry_number ?? '—' }}</span></div>
             <div class="flex justify-between"><span class="text-slate-400 text-sm">Admission #</span><span class="text-slate-100 text-sm">{{ $student->admission_number ?? '—' }}</span></div>
             <div class="flex justify-between"><span class="text-slate-400 text-sm">Registration #</span><span class="text-slate-100 text-sm">{{ $student->registration_number ?? '—' }}</span></div>
             <div class="flex justify-between"><span class="text-slate-400 text-sm">Boarding</span><span class="text-slate-100 text-sm">{{ $student->is_boarding ? 'Yes' : 'No' }}</span></div>

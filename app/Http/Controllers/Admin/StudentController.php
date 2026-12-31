@@ -56,7 +56,8 @@ class StudentController extends Controller
                       ->orWhere('last_name', 'like', "%{$term}%")
                       ->orWhere('email', 'like', "%{$term}%")
                       ->orWhere('admission_number', 'like', "%{$term}%")
-                      ->orWhere('registration_number', 'like', "%{$term}%");
+                      ->orWhere('registration_number', 'like', "%{$term}%")
+                      ->orWhere('birth_entry_number', 'like', "%{$term}%");
                     if (ctype_digit($term)) {
                         $q->orWhere('id', (int) $term);
                     }
@@ -556,6 +557,7 @@ class StudentController extends Controller
             'other_names' => 'nullable|string|max:255',
             'gender' => 'nullable|string|in:male,female',
             'date_of_birth' => 'nullable|date',
+            'birth_entry_number' => 'nullable|string|max:60',
             'admission_number' => 'nullable|string|unique:students,admission_number,NULL,id,school_id,' . $school->id,
             'registration_number' => 'nullable|string|unique:students,registration_number,NULL,id,school_id,' . $school->id,
             'grade' => 'nullable|string',
@@ -589,6 +591,10 @@ class StudentController extends Controller
 
         $validated['school_id'] = $school->id;
         $validated['status'] = 'active';
+        if (isset($validated['birth_entry_number'])) {
+            $ben = strtoupper(trim((string) $validated['birth_entry_number']));
+            $validated['birth_entry_number'] = $ben !== '' ? $ben : null;
+        }
         $validated = $this->studentCategory($request, $validated);
         $validated['has_transport'] = $request->boolean('has_transport');
 
@@ -644,6 +650,7 @@ class StudentController extends Controller
             'other_names' => 'nullable|string|max:255',
             'gender' => 'nullable|string|in:male,female',
             'date_of_birth' => 'nullable|date',
+            'birth_entry_number' => 'nullable|string|max:60',
             'admission_number' => 'nullable|string|unique:students,admission_number,' . $student->id . ',id,school_id,' . $school->id,
             'registration_number' => 'nullable|string|unique:students,registration_number,' . $student->id . ',id,school_id,' . $school->id,
             'grade' => 'nullable|string',
@@ -680,6 +687,11 @@ class StudentController extends Controller
 
         $guardianIds = $validated['guardian_ids'] ?? [];
         unset($validated['guardian_ids']);
+
+        if (isset($validated['birth_entry_number'])) {
+            $ben = strtoupper(trim((string) $validated['birth_entry_number']));
+            $validated['birth_entry_number'] = $ben !== '' ? $ben : null;
+        }
 
         $validated = $this->studentCategory($request, $validated, $student);
         $validated['has_transport'] = $request->boolean('has_transport');

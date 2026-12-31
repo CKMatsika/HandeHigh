@@ -319,6 +319,7 @@ class AIReportBuilderService
                 $displayStream,
                 $s->gender ? ucfirst($s->gender) : '—',
                 $s->date_of_birth ? \Carbon\Carbon::parse($s->date_of_birth)->format('d/m/Y') : '—',
+                $s->birth_entry_number ?: '—',
                 $s->is_boarding ? 'Boarding' : 'Day',
                 $guardianName,
                 $guardianPhone,
@@ -338,7 +339,7 @@ class AIReportBuilderService
                 ['label' => 'Boarding / Day', 'value' => "{$boarders} / {$day}"],
                 ['label' => 'With Guardian', 'value' => number_format($withGuardian)],
             ],
-            'columns' => ['#', 'Student Name', 'Admission #', 'Form', 'Stream', 'Gender', 'DOB', 'Residency', 'Guardian', 'Guardian Phone'],
+            'columns' => ['#', 'Student Name', 'Admission #', 'Form', 'Stream', 'Gender', 'DOB', 'Birth Entry #', 'Residency', 'Guardian', 'Guardian Phone'],
             'rows' => $rows,
         ];
     }

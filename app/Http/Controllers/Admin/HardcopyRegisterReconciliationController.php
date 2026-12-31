@@ -1139,6 +1139,7 @@ class HardcopyRegisterReconciliationController extends Controller
                     'last_name' => $lastName,
                     'gender' => $row['gender'] ?? '',
                     'dob' => $row['dob'] ?? ($row['date_of_birth'] ?? ''),
+                    'birth_entry_number' => $row['birth_entry_number'] ?? ($row['birth_entry'] ?? ($row['birth_cert_number'] ?? '')),
                     'guardian_name' => $row['guardian_name'] ?? ($row['contact_full_name'] ?? ''),
                     'relationship' => $row['relationship'] ?? ($row['relationship_to_contact'] ?? 'Guardian'),
                     'guardian_phone' => $row['guardian_phone'] ?? ($row['contact_phone_number'] ?? ''),
@@ -1393,6 +1394,11 @@ class HardcopyRegisterReconciliationController extends Controller
         $otherNames = trim((string) ($payload['other_names'] ?? ''));
         if ($otherNames !== '' && empty($student->other_names)) {
             $studentUpdates['other_names'] = $otherNames;
+        }
+
+        $birthEntry = strtoupper(trim((string) ($payload['birth_entry_number'] ?? '')));
+        if ($birthEntry !== '') {
+            $studentUpdates['birth_entry_number'] = mb_substr($birthEntry, 0, 60);
         }
 
         if (! empty($studentUpdates)) {

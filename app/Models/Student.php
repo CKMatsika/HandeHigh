@@ -18,6 +18,7 @@ class Student extends Model
         'email',
         'gender',
         'date_of_birth',
+        'birth_entry_number',
         'admission_number',
         'registration_number',
         'grade',

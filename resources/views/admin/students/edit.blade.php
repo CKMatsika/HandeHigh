@@ -65,6 +65,10 @@
                         <input type="text" name="registration_number" value="{{ old('registration_number', $student->registration_number) }}" class="w-full rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm">
                     </div>
                     <div>
+                        <label class="text-xs text-slate-400 mb-1 block">Birth Entry Number (ZIMSEC / Exam Reg.)</label>
+                        <input type="text" name="birth_entry_number" value="{{ old('birth_entry_number', $student->birth_entry_number) }}" maxlength="60" placeholder="e.g. 63-1234567-A-63" class="w-full rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm font-mono uppercase">
+                    </div>
+                    <div>
                         <label class="text-xs text-slate-400 mb-1 block">Grade</label>
                         <select name="grade" class="w-full rounded-lg border border-slate-700 bg-slate-800 text-slate-100 px-3 py-2 text-sm">
                             <option value="">Select grade...</option>
