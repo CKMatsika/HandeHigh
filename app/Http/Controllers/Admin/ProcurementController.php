@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\GoodsReceivedVoucher;
+use App\Models\InventoryCategory;
 use App\Models\InventoryItem;
 use App\Models\InventoryWarehouse;
 use App\Models\ProcurementRequisition;
@@ -78,8 +79,122 @@ class ProcurementController extends Controller
         return view('admin.procurement.requisition-form', [
             'requisition' => null,
             'items' => InventoryItem::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get(),
+            'categories' => InventoryCategory::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get(),
             'departments' => Department::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get(),
             'warehouses' => InventoryWarehouse::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get(),
+        ]);
+    }
+
+    /**
+     * Quick-create a missing Physical Stock or Service item directly from the Requisition form (AJAX).
+     */
+    public function quickStoreItem(Request $request)
+    {
+        $school = $this->school();
+
+        $validated = $request->validate([
+            'item_type' => ['required', Rule::in(['consumable', 'service', 'asset'])],
+            'name' => ['required', 'string', 'max:180'],
+            'unit_of_measure' => ['required', 'string', 'max:30'],
+            'inventory_category_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('inventory_categories', 'id')->where('school_id', $school->id),
+            ],
+            'code' => ['nullable', 'string', 'max:50'],
+            'description' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $itemType = $validated['item_type'];
+        $name = trim($validated['name']);
+        $uom = trim($validated['unit_of_measure']);
+
+        // Prevent duplicate name collision in same school
+        $existing = InventoryItem::where('school_id', $school->id)
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])
+            ->first();
+        if ($existing) {
+            if (! $existing->is_active) {
+                $existing->update(['is_active' => true]);
+            }
+            $typeTag = $existing->item_type === 'service' ? 'Service' : ($existing->item_type === 'asset' ? 'Asset' : 'Stock');
+
+            return response()->json([
+                'ok' => true,
+                'existed' => true,
+                'item' => [
+                    'id' => $existing->id,
+                    'name' => $existing->name,
+                    'code' => $existing->code,
+                    'unit_of_measure' => $existing->unit_of_measure,
+                    'item_type' => $existing->item_type,
+                    'label' => "[{$typeTag}] {$existing->name} · {$existing->code} ({$existing->unit_of_measure})",
+                ],
+            ]);
+        }
+
+        // Resolve or auto-create category
+        $categoryId = $validated['inventory_category_id'] ?? null;
+        if (! $categoryId) {
+            $defaultCode = $itemType === 'service' ? 'SRV' : ($itemType === 'asset' ? 'AST' : 'GEN');
+            $defaultName = $itemType === 'service' ? 'Services' : ($itemType === 'asset' ? 'Fixed Assets & Equipment' : 'General Stock');
+            $category = InventoryCategory::firstOrCreate(
+                ['school_id' => $school->id, 'code' => $defaultCode],
+                ['name' => $defaultName, 'is_active' => true]
+            );
+            $categoryId = $category->id;
+        }
+
+        // Resolve or auto-generate unique item code
+        $code = strtoupper(trim((string) ($validated['code'] ?? '')));
+        if ($code === '') {
+            $prefix = $itemType === 'service' ? 'SRV' : ($itemType === 'asset' ? 'AST' : 'STK');
+            do {
+                $code = $prefix . '-' . strtoupper(Str::random(5));
+            } while (InventoryItem::where('school_id', $school->id)->where('code', $code)->exists());
+        } elseif (InventoryItem::where('school_id', $school->id)->where('code', $code)->exists()) {
+            return response()->json([
+                'ok' => false,
+                'message' => "Item code \"{$code}\" already exists. Leave code blank to auto-generate a unique code.",
+            ], 422);
+        }
+
+        $item = InventoryItem::create([
+            'school_id' => $school->id,
+            'inventory_category_id' => $categoryId,
+            'code' => $code,
+            'name' => $name,
+            'item_type' => $itemType,
+            'unit_of_measure' => $uom,
+            'description' => $validated['description'] ?? null,
+            'is_active' => true,
+        ]);
+
+        AuditLog::create([
+            'school_id' => $school->id,
+            'user_id' => auth()->id(),
+            'action' => 'procurement_item_quick_created',
+            'module' => 'procurement',
+            'model_type' => InventoryItem::class,
+            'model_id' => $item->id,
+            'description' => "Quick-added {$itemType} catalogue item \"{$item->name}\" ({$item->code}) from requisition form.",
+            'ip_address' => request()->ip(),
+            'user_agent' => request()->userAgent(),
+        ]);
+
+        $typeTag = $itemType === 'service' ? 'Service' : ($itemType === 'asset' ? 'Asset' : 'Stock');
+
+        return response()->json([
+            'ok' => true,
+            'existed' => false,
+            'item' => [
+                'id' => $item->id,
+                'name' => $item->name,
+                'code' => $item->code,
+                'unit_of_measure' => $item->unit_of_measure,
+                'item_type' => $item->item_type,
+                'label' => "[{$typeTag}] {$item->name} · {$item->code} ({$item->unit_of_measure})",
+            ],
         ]);
     }
 

@@ -1149,6 +1149,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('procurement.index')->middleware('permission:procurement.view|procurement.approve|procurement.requisitions.create|procurement.grv.view|procurement.supplier-invoices.view');
         Route::get('procurement/requisitions/create', [\App\Http\Controllers\Admin\ProcurementController::class, 'createRequisition'])
             ->name('procurement.requisitions.create')->middleware('permission:procurement.requisitions.create');
+        Route::post('procurement/items/quick-store', [\App\Http\Controllers\Admin\ProcurementController::class, 'quickStoreItem'])
+            ->name('procurement.items.quick-store')->middleware('permission:procurement.requisitions.create');
         Route::post('procurement/requisitions', [\App\Http\Controllers\Admin\ProcurementController::class, 'storeRequisition'])
             ->name('procurement.requisitions.store')->middleware('permission:procurement.requisitions.create');
         Route::get('procurement/requisitions/{requisition}', [\App\Http\Controllers\Admin\ProcurementController::class, 'showRequisition'])
