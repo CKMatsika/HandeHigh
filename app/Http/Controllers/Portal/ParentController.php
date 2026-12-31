@@ -66,21 +66,26 @@ class ParentController extends Controller
                     ->limit(15)
                     ->get();
 
-            // Real attendance records for guardian's children (empty until attendance is recorded)
+            // Real attendance records for guardian's children (polymorphic attendable_type/attendable_id)
             if ($studentIds->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasTable('attendances')) {
+                $studentsById = $students->keyBy('id');
                 $rawAttendance = \App\Models\Attendance::where('school_id', $school->id)
-                    ->whereIn('student_id', $studentIds)
-                    ->with('student:id,first_name,last_name')
+                    ->where('attendable_type', Student::class)
+                    ->whereIn('attendable_id', $studentIds)
                     ->orderByDesc('attendance_date')
                     ->limit(20)
                     ->get();
 
-                $attendance = $rawAttendance->map(fn ($a) => (object) [
-                    'student' => $a->student ? trim($a->student->first_name . ' ' . $a->student->last_name) : 'Student #' . $a->student_id,
-                    'date' => $a->attendance_date instanceof \Carbon\Carbon ? $a->attendance_date : \Carbon\Carbon::parse($a->attendance_date),
-                    'status' => strtolower((string) $a->status),
-                    'rate' => strtolower((string) $a->status) === 'present' ? 100 : (strtolower((string) $a->status) === 'late' ? 75 : 0),
-                ]);
+                $attendance = $rawAttendance->map(function ($a) use ($studentsById) {
+                    $st = $studentsById->get($a->attendable_id);
+
+                    return (object) [
+                        'student' => $st ? trim($st->first_name . ' ' . $st->last_name) : 'Student #' . $a->attendable_id,
+                        'date' => $a->attendance_date instanceof \Carbon\Carbon ? $a->attendance_date : \Carbon\Carbon::parse($a->attendance_date),
+                        'status' => strtolower((string) $a->status),
+                        'rate' => strtolower((string) $a->status) === 'present' ? 100 : (strtolower((string) $a->status) === 'late' ? 75 : 0),
+                    ];
+                });
             }
 
             // Real announcements & communications (empty until live school broadcasts/messages are sent)
