@@ -8,6 +8,9 @@
             <p class="text-xs text-slate-400 mt-1">Manage teaching staff, qualifications, subjects, and role assignments.</p>
         </div>
         <div class="flex flex-wrap gap-2">
+            @can('teachers.edit')
+                <a href="{{ route('admin.teachers.allocations-import') }}" class="inline-flex items-center justify-center rounded-lg border border-indigo-500/50 bg-indigo-600/20 px-3 py-2 text-sm font-medium text-indigo-200 hover:bg-indigo-600/35 transition">Import Allocations CSV</a>
+            @endcan
             @can('teachers.create')
                 <a href="{{ route('admin.teachers.bulk-import') }}" class="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">Bulk Import</a>
                 <a href="{{ route('admin.teachers.create') }}" class="inline-flex items-center justify-center rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 transition-colors">

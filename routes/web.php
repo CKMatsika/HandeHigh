@@ -367,6 +367,11 @@ Route::middleware(['auth'])->group(function () {
             Route::get('/teachers/bulk-import', [\App\Http\Controllers\Admin\TeacherBulkImportController::class, 'create'])->name('teachers.bulk-import')->middleware('permission:teachers.create');
             Route::post('/teachers/bulk-import', [\App\Http\Controllers\Admin\TeacherBulkImportController::class, 'store'])->name('teachers.bulk-import.store')->middleware('permission:teachers.create');
             Route::get('/teachers/bulk-import/template', [\App\Http\Controllers\Admin\TeacherBulkImportController::class, 'template'])->name('teachers.bulk-import.template')->middleware('permission:teachers.create');
+            Route::get('/teachers/allocations-import', [\App\Http\Controllers\Admin\TeacherAllocationImportController::class, 'index'])->name('teachers.allocations-import')->middleware('permission:teachers.edit');
+            Route::post('/teachers/allocations-import', [\App\Http\Controllers\Admin\TeacherAllocationImportController::class, 'import'])->name('teachers.allocations-import.import')->middleware('permission:teachers.edit');
+            Route::get('/teachers/allocations-import/template', [\App\Http\Controllers\Admin\TeacherAllocationImportController::class, 'template'])->name('teachers.allocations-import.template')->middleware('permission:teachers.edit');
+            Route::post('/teachers/allocations-import/accept', [\App\Http\Controllers\Admin\TeacherAllocationImportController::class, 'acceptRow'])->name('teachers.allocations-import.accept')->middleware('permission:teachers.edit');
+            Route::post('/teachers/allocations-import/dismiss', [\App\Http\Controllers\Admin\TeacherAllocationImportController::class, 'dismissRow'])->name('teachers.allocations-import.dismiss')->middleware('permission:teachers.edit');
             Route::resource('teachers', \App\Http\Controllers\Admin\TeacherController::class)
                 ->middlewareFor('show', 'can:view,teacher')
                 ->middlewareFor(['edit', 'update'], 'can:update,teacher')

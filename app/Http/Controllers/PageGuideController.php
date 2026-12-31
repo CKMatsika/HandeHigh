@@ -278,6 +278,8 @@ class PageGuideController extends Controller
         $suggestedLinks = [];
         if ($detectedType === 'class_register' && $authByKey->has('hardcopy_reconciliation')) {
             $suggestedLinks[] = $authByKey->get('hardcopy_reconciliation');
+        } elseif ($detectedType === 'teacher_allocations' && $authByKey->has('teacher_allocations_import')) {
+            $suggestedLinks[] = $authByKey->get('teacher_allocations_import');
         } elseif ($detectedType === 'teacher_allocations' && $authByKey->has('deputy_dashboard')) {
             $suggestedLinks[] = $authByKey->get('deputy_dashboard');
         }
@@ -299,7 +301,9 @@ class PageGuideController extends Controller
                 'Double-check any uncertain handwritten spellings or phone digits in Excel/LibreOffice and save.',
                 $detectedType === 'class_register'
                     ? 'Open Hardcopy Register Reconciliation and use "Upload Class Register CSV" to update your reconciled students safely.'
-                    : 'Once verified, tell me if you want a guided step-by-step walkthrough (or a 1-click importer) to apply this CSV into the system safely.',
+                    : ($detectedType === 'teacher_allocations'
+                        ? 'Open Teacher Allocations CSV Importer below to bulk-assign classes, subjects, and Class Teacher roles safely with 1-by-1 verification.'
+                        : 'Once verified, tell me if you want a guided step-by-step walkthrough to apply this CSV into the system safely.'),
             ],
             'tip' => 'Tip: Bright natural light and holding your phone flat above the page gives the cleanest handwriting accuracy.',
             'answer' => $answerText,
@@ -435,6 +439,15 @@ class PageGuideController extends Controller
                 'permissions' => ['dashboard.headmaster'],
                 'roles' => ['headmaster', 'admin'],
                 'description' => 'Executive school overview, enrollment by class/stream/gender, staff counts, and bank balances.',
+            ],
+            [
+                'key' => 'teacher_allocations_import',
+                'label' => 'Teacher Allocations CSV Importer',
+                'route' => 'admin.teachers.allocations-import',
+                'params' => [],
+                'permissions' => ['teachers.edit'],
+                'roles' => ['admin', 'school-admin', 'headmaster', 'deputy-headmaster'],
+                'description' => 'Upload a CSV (or AI-extracted photo CSV) to bulk-assign teachers to classes, subjects, and Class Teacher roles with 1-by-1 verification.',
             ],
             [
                 'key' => 'deputy_dashboard',
