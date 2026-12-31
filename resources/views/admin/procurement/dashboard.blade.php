@@ -141,6 +141,9 @@
                                         @endif
                                     @endcan
                                     @if($requisition->status === 'approved' && !$requisition->purchaseOrder)
+                                        <a href="{{ route('admin.procurement.requisitions.ai-quotes', $requisition) }}" class="rounded bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500" title="Upload supplier quotes (Photo, PDF, Excel) for AI comparison">
+                                            ✨ AI Quotes
+                                        </a>
                                         <a href="{{ route('admin.procurement.rfq.create') }}?requisition_id={{ $requisition->id }}" class="rounded bg-indigo-600/80 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-600" title="Invite competitive supplier quotes">
                                             Issue RFQ
                                         </a>

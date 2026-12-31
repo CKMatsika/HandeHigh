@@ -20,6 +20,11 @@
                     </button>
                 </form>
             @endif
+            @if($requisition->status === 'approved' && !$requisition->purchaseOrder)
+                <a href="{{ route('admin.procurement.requisitions.ai-quotes', $requisition) }}" class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500">
+                    ✨ Upload Quotes (AI Comparison)
+                </a>
+            @endif
             @can('procurement.purchase-orders.create')
                 @if($requisition->status === 'approved' && !$requisition->purchaseOrder)
                     <a href="{{ route('admin.procurement.purchase-orders.create', $requisition) }}" class="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500">Create purchase order</a>

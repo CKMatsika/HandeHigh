@@ -86,6 +86,9 @@
                             <p class="text-[11px] text-slate-400 truncate">{{ \Illuminate\Support\Str::limit($req->purpose, 110) }}</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <a href="{{ route('admin.procurement.requisitions.ai-quotes', $req) }}" class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 transition">
+                                ✨ Upload Quotes (AI)
+                            </a>
                             <a href="{{ route('admin.procurement.requisitions.show', $req) }}" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition">
                                 Open &amp; Action →
                             </a>
