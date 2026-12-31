@@ -27,11 +27,11 @@ class AuditService
             'user_agent' => Request::userAgent(),
         ];
 
-        if ($model) {
+        if (is_object($model)) {
             $logData['model_type'] = get_class($model);
-            $logData['model_id'] = $model->id;
-            
-            if ($model->wasChanged()) {
+            $logData['model_id'] = $model->id ?? null;
+
+            if (method_exists($model, 'wasChanged') && $model->wasChanged()) {
                 $logData['old_values'] = $model->getOriginal();
                 $logData['new_values'] = $model->getAttributes();
             }
@@ -85,7 +85,9 @@ class AuditService
 
     protected static function detectModule($model)
     {
-        if (!$model) return 'system';
+        if (! is_object($model)) {
+            return 'system';
+        }
 
         $modelClass = get_class($model);
         

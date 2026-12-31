@@ -5,14 +5,24 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\School;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
 
 class DepartmentController extends Controller
 {
+    private function resolveSchool(): School
+    {
+        $user = auth()->user();
+        $school = $user?->school ?? ($user?->hasRole('super-admin') ? School::first() : null);
+        abort_unless($school, 403);
+
+        return $school;
+    }
+
     public function index()
     {
-        $school = auth()->user()->school;
+        $school = $this->resolveSchool();
         $departments = Department::where('school_id', $school->id)
             ->withCount('employees')
             ->latest()
@@ -36,7 +46,7 @@ class DepartmentController extends Controller
             'is_active' => 'boolean',
         ]);
 
-        $school = auth()->user()->school;
+        $school = $this->resolveSchool();
         
         $department = Department::create([
             'school_id' => $school->id,
@@ -48,8 +58,7 @@ class DepartmentController extends Controller
         ]);
 
         // Log the creation
-        AuditService::log($school->id, auth()->id(), 'create', 'department', $department->id, 
-            "Department created: {$department->name}", request()->ip(), request()->userAgent(), 'hr-management');
+        AuditService::log('create', $department, "Department created: {$department->name}", 'hr-management');
 
         return redirect()->route('admin.departments.index')
             ->with('success', 'Department created successfully.');
@@ -91,8 +100,7 @@ class DepartmentController extends Controller
         ]);
 
         // Log the update
-        AuditService::log($department->school_id, auth()->id(), 'update', 'department', $department->id, 
-            "Department updated: {$department->name}", request()->ip(), request()->userAgent(), 'hr-management');
+        AuditService::log('update', $department, "Department updated: {$department->name}", 'hr-management');
 
         return redirect()->route('admin.departments.index')
             ->with('success', 'Department updated successfully.');
@@ -112,8 +120,7 @@ class DepartmentController extends Controller
         $department->delete();
 
         // Log the deletion
-        AuditService::log($department->school_id, auth()->id(), 'delete', 'department', $department->id, 
-            "Department deleted: {$departmentName}", request()->ip(), request()->userAgent(), 'hr-management');
+        AuditService::log('delete', $department, "Department deleted: {$departmentName}", 'hr-management');
 
         return redirect()->route('admin.departments.index')
             ->with('success', 'Department deleted successfully.');
@@ -121,7 +128,7 @@ class DepartmentController extends Controller
 
     protected function authorizeSchoolAccess(Department $department)
     {
-        if ($department->school_id !== auth()->user()->school_id) {
+        if ((int) $department->school_id !== (int) $this->resolveSchool()->id) {
             abort(403);
         }
     }
